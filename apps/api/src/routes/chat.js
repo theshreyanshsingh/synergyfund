@@ -9,6 +9,7 @@ import {
   directKey,
   escapeRegex,
   hasMemberList,
+  houseRoom,
   isGuest,
   isMember,
   loadChannel,
@@ -78,6 +79,7 @@ function channelLabel(channel, property, viewer, people) {
     return others.map((person) => person.name).join(", ") || "Direct message"
   }
   if (channel.kind === "property") return property?.address || channel.name
+  if (channel.kind === "billing") return `${property?.address || "Property"} · Billing`
   return `#${channel.name}`
 }
 
@@ -201,7 +203,7 @@ async function markRead(user, channel, at = new Date()) {
 chatRouter.get(
   "/socket-token",
   asyncHandler(async (req, res) => {
-    res.json({ token: socketToken(req.user), url: process.env.SOCKET_PUBLIC_URL || "" })
+    res.json({ token: socketToken(req.user, req.sessionId), url: process.env.SOCKET_PUBLIC_URL || "" })
   }),
 )
 
@@ -298,7 +300,7 @@ chatRouter.patch(
     const changes = []
     if ("topic" in req.body) {
       if (channel.kind === "direct") return sendError(res, 400, "Direct messages have no topic.")
-      if (channel.kind !== "property" && !canManage(req.user, channel) && channel.kind !== "general") return sendError(res, 403, "Only the channel owner or an admin can change this.")
+      if (!houseRoom(channel) && !canManage(req.user, channel) && channel.kind !== "general") return sendError(res, 403, "Only the channel owner or an admin can change this.")
       channel.topic = String(req.body.topic || "").trim().slice(0, 250)
       changes.push(`topic set to "${channel.topic || "blank"}"`)
     }
@@ -582,6 +584,7 @@ function reportWhere(channel, property, members) {
   if (!channel) return "A conversation that no longer exists"
   if (channel.kind === "direct") return `Direct message: ${members.map((person) => person.name).join(", ") || "two people"}`
   if (channel.kind === "property") return property?.address || channel.name
+  if (channel.kind === "billing") return `${property?.address || "Property"} · Billing`
   return `#${channel.name}${channel.private ? " (private)" : ""}`
 }
 
@@ -633,7 +636,7 @@ chatRouter.get(
 )
 
 async function propertyForChannel(channel) {
-  if (channel.kind !== "property" || !channel.propertyId) return null
+  if (!houseRoom(channel) || !channel.propertyId) return null
   return Property.findById(channel.propertyId).select("_id address city assignedUserIds").lean()
 }
 
@@ -643,6 +646,15 @@ async function settleReport(req, res, remove) {
   if (!mongoose.isValidObjectId(req.params.id)) return sendError(res, 404, "That report was not found.")
   const report = await ChatReport.findById(req.params.id)
   if (!report) return sendError(res, 404, "That report was not found.")
+  const status = remove ? "Removed" : "Dismissed"
+  const decided = { status, resolvedById: req.user._id, resolvedByName: req.user.name, resolvedAt: new Date() }
+  // Claimed first, in one step: another admin who got to it first (say, from another tab, or at the same moment) has
+  // decided, and their decision stands.
+  const claimed = await ChatReport.findOneAndUpdate({ _id: report._id, status: "Open" }, { $set: decided }, { new: true })
+  if (!claimed) {
+    const now = await ChatReport.findById(report._id)
+    return sendError(res, 409, `${now?.resolvedByName || "Another admin"} already ${now?.status === "Removed" ? "removed this message" : "kept this message"}.`)
+  }
   const message = await ChatMessage.findById(report.messageId)
   const channel = message ? await ChatChannel.findById(message.channelId) : null
   if (remove && message && !message.deletedAt) {
@@ -650,13 +662,12 @@ async function settleReport(req, res, remove) {
     await ChatMessage.updateOne({ _id: message._id }, { $set: { deletedAt } })
     message.deletedAt = deletedAt
     if (channel) {
-      const property = channel.kind === "property" ? await Property.findById(channel.propertyId).select("_id address city assignedUserIds") : null
+      const property = houseRoom(channel) ? await Property.findById(channel.propertyId).select("_id address city assignedUserIds") : null
       const people = await audience(channel, property)
       emitToUsers(ids(people), "message:update", { message: presentMessage(message) })
     }
   }
-  const status = remove ? "Removed" : "Dismissed"
-  await ChatReport.updateMany({ messageId: report.messageId, status: "Open" }, { $set: { status, resolvedById: req.user._id, resolvedByName: req.user.name, resolvedAt: new Date() } })
+  await ChatReport.updateMany({ messageId: report.messageId, status: "Open" }, { $set: decided })
   await recordActivity({ user: req.user, title: remove ? "Reported message removed" : "Report dismissed", detail: `A message by ${report.authorName || "someone"}, reported by ${report.reporterName || "someone"}` })
   res.json({ ok: true, status })
 }

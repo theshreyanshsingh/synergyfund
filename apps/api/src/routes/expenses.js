@@ -13,8 +13,25 @@ export const expensesRouter = Router()
 
 const RECEIPT_ZIP_MAX = 1000
 
-function presentRequest(item) {
+// Whether the person who filed a request can answer a question on it: only its contractor, while on the house
+// (PATCH /:id is theirs alone), so "Ask for info" is offered only then.
+async function filers(requests) {
+  const ids = [...new Set(requests.map((item) => String(item.requestedBy || "")).filter(Boolean))]
+  const people = ids.length ? await User.find({ _id: { $in: ids } }).select("name role").lean() : []
+  const propertyIds = [...new Set(requests.map((item) => String(item.propertyId || "")).filter(Boolean))]
+  const houses = new Map((propertyIds.length ? await Property.find({ _id: { $in: propertyIds } }).select("assignedUserIds").lean() : []).map((property) => [String(property._id), property]))
+  const byId = new Map(people.map((person) => [String(person._id), person]))
+  return (item) => {
+    const person = byId.get(String(item.requestedBy || ""))
+    const house = item.propertyId ? houses.get(String(item.propertyId)) : null
+    const onHouse = !item.propertyId || Boolean(house && (house.assignedUserIds || []).some((id) => String(id) === String(person?._id)))
+    return { requesterName: person?.name || "", canAnswer: Boolean(person && person.role === "contractor" && onHouse) }
+  }
+}
+
+function presentRequest(item, filer) {
   return {
+    ...(filer ? filer(item) : {}),
     id: String(item._id),
     propertyId: item.propertyId ? String(item.propertyId) : "",
     title: item.title,
@@ -78,8 +95,9 @@ expensesRouter.get(
       : propertyScope
     const expenses = await Expense.find(expenseScope).sort({ createdAt: -1 })
     const requestsById = new Map(requests.map((request) => [String(request._id), request]))
+    const filer = await filers(requests)
     res.json({
-      requests: requests.map(presentRequest),
+      requests: requests.map((request) => presentRequest(request, filer)),
       expenses: expenses.map((expense) => presentExpense(expense, requestsById.get(String(expense.requestId || "")))),
     })
   }),
@@ -523,7 +541,8 @@ expensesRouter.patch(
     const answered = request.status === "Needs information"
     if (answered) {
       request.status = "Submitted"
-      request.reviewNote = ""
+      // The question stays with the request, so whoever reviews it next sees what was asked beside the answer.
+      request.reviewNote = request.reviewNote && !/^Asked: /.test(request.reviewNote) ? `Asked: ${request.reviewNote}` : request.reviewNote
     }
     await request.save()
     if (answered) {
@@ -633,6 +652,10 @@ expensesRouter.post(
       return
     }
     if (action === "needs_information") {
+      if (!(await filers([request]))(request).canAnswer) {
+        sendError(res, 400, "The person who filed this can't answer a question on it here. Approve it, or reject it with the reason.")
+        return
+      }
       if (!(await claim({ status: "Needs information", reviewNote: req.body.note || "More information is required.", reviewedBy: req.user._id }))) {
         sendError(res, 400, "That request was just decided.")
         return

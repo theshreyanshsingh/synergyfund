@@ -62,6 +62,10 @@ test("before agreeing, the Agent, Talk, receipt reading and call notes refuse, a
   const talk = await post("/agent/voice/greet", {})
   assert.equal(talk.status, 403)
   assert.match((await talk.json()).error, /AI notice/)
+  for (const path of ["/agent/voice/greet/", "/agent/voice/GREET", "/agent/voice/Turn"]) assert.equal((await post(path, {})).status, 403, path)
+  // An admin who hasn't agreed can still change Talk's settings (or turn it off): nothing goes to the AI.
+  const settings = await fetch(`${base}/agent/voice`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ on: false }) })
+  assert.equal(settings.status, 200)
   const draft = await Receipt.create({ createdBy: rae._id, boughtBy: rae._id })
   const read = await post(`/receipts/${draft._id}/read`, {})
   assert.equal(read.status, 403)

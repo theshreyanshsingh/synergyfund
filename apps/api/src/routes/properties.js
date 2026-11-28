@@ -1014,8 +1014,11 @@ propertiesRouter.delete(
     await Promise.all(files.map((file) => deleteStoredFile(file).catch(() => {})))
     const room = await removePropertyRoom(property)
     await Promise.all(room.files.map((file) => deleteStoredFile(file).catch(() => {})))
-    if (room.channelId) emitToUsers(room.userIds, "channel:remove", { id: room.channelId })
-    if (room.channelId) recheckCalls(room.channelId).catch((error) => console.error("Call check failed", error))
+    // Its chat room and Billing room close for everyone in them.
+    for (const channelId of room.channelIds || (room.channelId ? [room.channelId] : [])) {
+      emitToUsers(room.userIds, "channel:remove", { id: channelId })
+      recheckCalls(channelId).catch((error) => console.error("Call check failed", error))
+    }
     await Promise.all([
       Loan.deleteMany({ propertyId: property._id }),
       Draw.deleteMany({ propertyId: property._id }),

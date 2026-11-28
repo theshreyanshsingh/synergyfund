@@ -38,16 +38,21 @@ export function hasMemberList(channel) {
   return channel.kind === "direct" || Boolean(channel.private) || Boolean(channel.memberList)
 }
 
+// A house's chat room or its Billing room (the same people see both).
+export function houseRoom(channel) {
+  return channel?.kind === "property" || channel?.kind === "billing"
+}
+
 export function canSee(user, channel, property) {
   if (!channel || channel.archivedAt || !usesChat(user)) return false
   if (channel.kind === "direct") return isMember(channel, user)
-  if (channel.kind === "property") return inPropertyRoom(user, property)
+  if (houseRoom(channel)) return inPropertyRoom(user, property)
   if (channel.private || channel.memberList) return isMember(channel, user)
   return !isGuest(user)
 }
 
 export function canManage(user, channel) {
-  if (channel.kind === "direct" || channel.kind === "property") return false
+  if (channel.kind === "direct" || houseRoom(channel)) return false
   if (user.role === "admin") return true
   return channel.kind === "channel" && String(channel.createdBy) === String(user._id)
 }
@@ -67,18 +72,31 @@ export async function ensureGeneral() {
   generalReady = true
 }
 
+// Every house has its chat room and its Billing room, made the first time chat is opened by someone who can see the
+// house (so every existing house gets them, and each new one too).
 export async function ensurePropertyChannels(properties) {
   if (!properties.length) return
-  const existing = await ChatChannel.find({ kind: "property", propertyId: { $in: properties.map((property) => property._id) } }).select("propertyId name")
-  const byProperty = new Map(existing.map((channel) => [String(channel.propertyId), channel]))
+  const existing = await ChatChannel.find({ kind: { $in: ["property", "billing"] }, propertyId: { $in: properties.map((property) => property._id) } }).select("kind propertyId name")
+  const byProperty = new Map(existing.filter((channel) => channel.kind === "property").map((channel) => [String(channel.propertyId), channel]))
+  const billed = new Set(existing.filter((channel) => channel.kind === "billing").map((channel) => String(channel.propertyId)))
   const missing = properties.filter((property) => !byProperty.has(String(property._id)))
+  const missingBilling = properties.filter((property) => !billed.has(String(property._id)))
   const renamed = properties.filter((property) => {
     const channel = byProperty.get(String(property._id))
     return channel && property.address && channel.name !== property.address
   })
+  // The one-per-house indexes must be built before rooms are added, or two people opening chat at once (say, just
+  // after a deploy adds Billing rooms) could make two; once built, this returns at once.
+  if (missing.length || missingBilling.length) await ChatChannel.init().catch((error) => console.error("Chat room indexes", error))
   if (missing.length) {
     await ChatChannel.insertMany(
       missing.map((property) => ({ kind: "property", propertyId: property._id, name: property.address || "Property" })),
+      { ordered: false },
+    ).catch(ignoreDuplicates)
+  }
+  if (missingBilling.length) {
+    await ChatChannel.insertMany(
+      missingBilling.map((property) => ({ kind: "billing", propertyId: property._id, name: "Billing", topic: "Invoices and amounts owed" })),
       { ordered: false },
     ).catch(ignoreDuplicates)
   }
@@ -88,7 +106,7 @@ export async function ensurePropertyChannels(properties) {
 }
 
 export async function propertyFor(channel) {
-  if (channel?.kind !== "property" || !channel.propertyId) return null
+  if (!houseRoom(channel) || !channel.propertyId) return null
   return Property.findById(channel.propertyId).select("_id address city assignedUserIds")
 }
 
@@ -111,7 +129,7 @@ export async function visibleChannels(user) {
     { kind: "channel", memberIds: user._id, $or: [{ private: true }, { memberList: true }] },
   ]
   if (!isGuest(user)) or.push({ kind: "general" }, { kind: "channel", private: false, memberList: { $ne: true } })
-  if (properties.length) or.push({ kind: "property", propertyId: { $in: properties.map((property) => property._id) } })
+  if (properties.length) or.push({ kind: { $in: ["property", "billing"] }, propertyId: { $in: properties.map((property) => property._id) } })
   const channels = await ChatChannel.find({ archivedAt: null, $or: or })
   const byId = new Map(properties.map((property) => [String(property._id), property]))
   return channels.map((channel) => ({ channel, property: channel.propertyId ? byId.get(String(channel.propertyId)) : null }))
@@ -138,7 +156,9 @@ export function presentChannel(channel, property, extra = {}) {
   return {
     id: String(channel._id),
     kind: channel.kind,
-    name: channel.kind === "property" ? property?.address || channel.name : channel.name,
+    // A Billing room is named for its house: "88 Demo Rd · Billing".
+    name: channel.kind === "property" ? property?.address || channel.name : channel.kind === "billing" ? `${property?.address || "Property"} · Billing` : channel.name,
+    address: houseRoom(channel) ? property?.address || "" : "",
     topic: channel.topic || "",
     private: Boolean(channel.private),
     propertyId: channel.propertyId ? String(channel.propertyId) : "",
@@ -211,9 +231,17 @@ export async function unreadSplit(user) {
   return split
 }
 
+// A deleted house's rooms go with it: its chat room and its Billing room, their messages and files.
 export async function removePropertyRoom(property) {
+  const billing = await ChatChannel.findOne({ kind: "billing", propertyId: property._id })
+  const billed = billing ? await removeRoom(billing, property) : null
   const channel = await ChatChannel.findOne({ kind: "property", propertyId: property._id })
-  if (!channel) return { channelId: "", userIds: [], files: [] }
+  if (!channel) return billed || { channelId: "", userIds: [], files: [], channelIds: [] }
+  const room = await removeRoom(channel, property)
+  return { ...room, files: [...room.files, ...(billed?.files || [])], channelIds: [room.channelId, ...(billed ? [billed.channelId] : [])] }
+}
+
+async function removeRoom(channel, property) {
   const people = await audience(channel, property)
   const messages = await ChatMessage.find({ channelId: channel._id }).select("attachments")
   const fileIds = messages.flatMap((message) => (message.attachments || []).map((file) => file.fileId))

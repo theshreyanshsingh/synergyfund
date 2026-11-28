@@ -13,6 +13,7 @@ import { ArvSection } from "../../../../components/properties/ArvSection"
 import { DocumentsSection } from "../../../../components/properties/DocumentsSection"
 import { FiledPhotos, PhotosSection } from "../../../../components/properties/PhotosSection"
 import { ReportSheet } from "../../../../components/properties/ReportSheet"
+import { DeletePropertySheet } from "../../../../components/properties/DeletePropertySheet"
 import { HouseSummaryCard } from "../../../../components/properties/HouseSummaryCard"
 import { money } from "../../../../lib/format"
 import { api } from "../../../../lib/api"
@@ -26,6 +27,7 @@ import { DetailFrame } from "../../../../components/ui/DetailFrame"
 import { CameraCapture } from "../../../../components/photos/CameraCapture"
 import { shotPlaces } from "../../../../lib/photoPlace"
 import { Icon } from "../../../../components/ui/Icon"
+import { useCopy } from "../../../../lib/useCopy"
 import { ExpenseTracking } from "../../../../components/expenses/ExpenseTracking"
 import { CostSheet } from "../../../../components/expenses/CostSheet"
 import { AddReceipt } from "../../../../components/receipts/AddReceipt"
@@ -131,12 +133,7 @@ export default function PropertyDetailPage({ params }) {
   if (!internal) {
     return (
       <DetailFrame backHref="/properties" backLabel="Properties" title={property.address} meta={cityLine(property)} status={<StatusPill>{property.stage}</StatusPill>} copyText={fullAddress(property)} copyLabel="Copy address">
-        {property.accessInfo && (
-          <section className="panel property-card">
-            <h2>Access</h2>
-            <p>{property.accessInfo}</p>
-          </section>
-        )}
+        <SiteAccess text={property.accessInfo} />
         <section className="panel property-card">
           <h2>Weekly photos</h2>
           <p className="property-missing">Take this week’s photos on site. Photos from the library are not accepted.</p>
@@ -1076,69 +1073,25 @@ function ScopeLine({ item, showBudget, showMoney, canPost, canRequest, canProgre
   )
 }
 
-// Deleting a house (admins): first what goes with it. With money records (loans, draws, costs, payments) the address
-// must be typed; most houses should move to Exit or Complete instead, which keeps everything.
-function DeletePropertySheet({ id, onClose, onDeleted }) {
-  const [check, setCheck] = useState(null)
-  const [typed, setTyped] = useState("")
-  const [error, setError] = useState("")
-  const [pending, setPending] = useState(false)
-  useEffect(() => {
-    api(`/properties/${id}/delete-check`).then(setCheck).catch((err) => setError(err.message))
-  }, [id])
-  const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`
-  const lines = check ? [
-    check.loans && plural(check.loans, "loan", "loans"),
-    check.draws && plural(check.draws, "draw", "draws"),
-    check.costs && `${plural(check.costs, "posted cost", "posted costs")} (${money(check.costTotal)})`,
-    check.requests && plural(check.requests, "expense request", "expense requests"),
-    check.bills && plural(check.bills, "payment", "payments"),
-    check.tasks && plural(check.tasks, "task", "tasks"),
-    check.documents && plural(check.documents, "file or photo", "files and photos"),
-  ].filter(Boolean) : []
-  const ready = check && (!check.money || typed.trim())
-
-  async function submit(event) {
-    event.preventDefault()
-    setPending(true)
-    setError("")
-    try {
-      await api(`/properties/${id}`, { method: "DELETE", body: { confirm: typed } })
-      onDeleted()
-    } catch (err) {
-      setError(err.message)
-      setPending(false)
-    }
-  }
-
+// How to get in (lockbox and door codes, gate, where the key is), first on a contractor's page for every house, with
+// Copy. When the team hasn't entered it yet, it says so, so nobody drives out expecting a code.
+function SiteAccess({ text }) {
+  const [copied, copy] = useCopy()
+  const value = String(text || "").trim()
   return (
-    <FormSheet
-      eyebrow="Delete property"
-      title={check ? `Delete ${check.address}?` : "Delete this property?"}
-      hint="This can't be undone. To take a house off the active lists but keep its history, change its stage to Exit or Complete instead."
-      onClose={onClose}
-      onSubmit={submit}
-      submitLabel="Delete for good"
-      submitClassName="danger"
-      pending={pending}
-      pendingLabel="Deleting…"
-      error={error}
-      disabled={!ready}
-    >
-      {!check && !error && <p className="muted">Checking what's filed on it…</p>}
-      {check && (
-        <>
-          <p>{lines.length ? "These are deleted with it:" : "Nothing else is filed on it."}</p>
-          {lines.length > 0 && <ul className="delete-list">{lines.map((line) => <li key={line}>{line}</li>)}</ul>}
-          <p className="muted">The team's activity log keeps its history.</p>
-          {check.money && (
-            <label className="field wide">
-              <span>Type the address to confirm: <b>{check.address}</b></span>
-              <input value={typed} onChange={(event) => setTyped(event.target.value)} autoComplete="off" autoFocus />
-            </label>
-          )}
-        </>
+    <section className={value ? "panel site-access" : "panel site-access is-empty"} aria-label="Access">
+      <span className="site-access-icon" aria-hidden="true"><Icon name="lock" size={16} /></span>
+      <div className="site-access-copy">
+        <span className="site-access-label">Access</span>
+        <p>{value || "Not entered yet. Ask the team for the lockbox or door code before you go."}</p>
+      </div>
+      {value && (
+        <button type="button" className="tool site-access-button" onClick={() => copy(value)}>
+          <Icon name={copied === "yes" ? "tick" : "copy"} size={14} />
+          {copied === "yes" ? "Copied" : copied === "no" ? "Couldn't copy" : "Copy"}
+        </button>
       )}
-    </FormSheet>
+      <span className="sr-only" role="status">{copied === "yes" ? "Access info copied" : copied === "no" ? "Could not copy the access info" : ""}</span>
+    </section>
   )
 }

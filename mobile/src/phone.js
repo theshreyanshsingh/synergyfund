@@ -9,7 +9,7 @@ const VERSION = Constants.expoConfig?.version || "1.0.0"
 
 // Pages where nobody is signed in yet: the phone registers once someone is.
 export function signedOutPage(url) {
-  return /\/(login|register|privacy)(\?|#|$)/.test(String(url || ""))
+  return /\/(login|register|privacy|support|forgot-password|set-password)(\?|#|$)/.test(String(url || ""))
 }
 
 // A notification tap or Answer opens synergifund://open?path=/calls%3Fjoin%3D…: the page to show in the app.

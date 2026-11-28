@@ -1,15 +1,16 @@
+import { createHmac, randomBytes } from "node:crypto"
 import { Router } from "express"
 import bcrypt from "bcryptjs"
 import { z } from "zod"
 import { AGENT_SOUNDS, CHIMES, RINGTONES, cleanSounds } from "@synergifund/shared"
-import { NativeDevice, PushSubscription, User } from "../models/index.js"
+import { NativeDevice, PasswordLink, PushSubscription, User } from "../models/index.js"
 import jwt from "jsonwebtoken"
 import { recordActivity } from "../services/notify.js"
-import { disconnectChat } from "../services/chatHub.js"
+import { disconnectChat, disconnectSession } from "../services/chatHub.js"
 import { asyncHandler, sendError } from "../lib/http.js"
 import { publicUser } from "../lib/serialize.js"
-import { clearSessionCookie, endSession, requireAuth, setSessionCookie, signSession } from "../middleware/auth.js"
-import { clientAddress, createLimiter, minutes } from "../services/rateLimit.js"
+import { clearSessionCookie, endSession, requireAuth, secureCookies, setSessionCookie, signSession } from "../middleware/auth.js"
+import { addressKey, clientAddress, createLimiter, minutes } from "../services/rateLimit.js"
 import { mailPasswordLink, openPasswordLink, usePasswordLink } from "../services/passwordLinks.js"
 
 const credentials = z.object({
@@ -21,21 +22,51 @@ export const authRouter = Router()
 
 // Wrong passwords: 5 for one email from one address in 15 minutes, 30 from one address, or 50 for one email from
 // anywhere in an hour, then sign-in waits. Each try counts before the password is checked, so tries sent at once count
-// too. A right password clears that email and address. (Many tries from everywhere at one email could make its owner
-// wait an hour; Forgot password still works then.)
+// too; a right one is taken back off, and clears that email and address. An IPv6 address counts by its /64.
+// The email-wide limit doesn't hold back a phone or browser that has signed in to that account before (sf_known), so
+// strangers' wrong guesses can't lock its owner out of their own devices.
 const pairTries = createLimiter({ max: 5, windowMs: 15 * 60 * 1000 })
 const addressTries = createLimiter({ max: 30, windowMs: 15 * 60 * 1000 })
 const emailTries = createLimiter({ max: 50, windowMs: 60 * 60 * 1000 })
 
-export function signInWait(email, address) {
-  return Math.max(pairTries.blocked(`${email}|${address}`), addressTries.blocked(address), emailTries.blocked(email))
+export function signInWait(email, address, { known = false } = {}) {
+  const key = addressKey(address)
+  return Math.max(pairTries.blocked(`${email}|${key}`), addressTries.blocked(key), known ? 0 : emailTries.blocked(email))
 }
 
 function countTry(email, address) {
-  pairTries.hit(`${email}|${address}`)
-  addressTries.hit(address)
+  const key = addressKey(address)
+  pairTries.hit(`${email}|${key}`)
+  addressTries.hit(key)
   emailTries.hit(email)
 }
+
+function rightTry(email, address) {
+  const key = addressKey(address)
+  pairTries.clear(`${email}|${key}`)
+  addressTries.undo(key)
+  emailTries.undo(email)
+}
+
+// A device that signed in to an account keeps a mark of it (up to 5 accounts), for the email-wide limit above. The
+// mark goes with the account's session version, so a password reset or Sign out everywhere ends every old mark (one
+// someone else got by signing in with a stolen password included); the device doing it gets a new one.
+const KNOWN_COOKIE = "sf_known"
+const knownMark = (user) => createHmac("sha256", String(process.env.JWT_SECRET)).update(`known|${user._id}|${Number(user.sessionVersion) || 0}`).digest("base64url").slice(0, 22)
+const knownMarks = (req) => String(req.cookies?.[KNOWN_COOKIE] || "").split(".").filter(Boolean)
+
+function knownDevice(req, user) {
+  return Boolean(user) && knownMarks(req).includes(knownMark(user))
+}
+
+function rememberDevice(req, res, user) {
+  const mark = knownMark(user)
+  const marks = [mark, ...knownMarks(req).filter((item) => item !== mark)].slice(0, 5)
+  res.cookie(KNOWN_COOKIE, marks.join("."), { httpOnly: true, sameSite: "lax", secure: secureCookies(), path: "/", maxAge: 365 * 24 * 60 * 60 * 1000 })
+}
+
+// Checked when there is no such account, so a wrong email takes as long as a wrong password (no telling who has one).
+const NO_ACCOUNT = bcrypt.hash(randomBytes(16).toString("hex"), 10)
 
 // A password just set from a link: earlier wrong guesses at that email no longer make its owner wait.
 function forgetTries(email) {
@@ -96,19 +127,21 @@ authRouter.post(
     }
     const email = parsed.data.email.toLowerCase()
     const address = clientAddress(req)
-    const wait = signInWait(email, address)
+    const user = await User.findOne({ email })
+    const wait = signInWait(email, address, { known: knownDevice(req, user) })
     if (wait) {
       sendError(res, 429, `Too many sign-in tries. Try again in ${minutes(wait)}, or use Forgot password.`)
       return
     }
     countTry(email, address)
-    const user = await User.findOne({ email })
+    const right = user ? await bcrypt.compare(parsed.data.password, user.passwordHash) : await bcrypt.compare(parsed.data.password, await NO_ACCOUNT)
     // The AI teammate's account never signs in.
-    if (!user || user.bot || !(await bcrypt.compare(parsed.data.password, user.passwordHash))) {
+    if (!user || user.bot || !right) {
       sendError(res, 401, "That email or password is not right.")
       return
     }
-    pairTries.clear(`${email}|${address}`)
+    rightTry(email, address)
+    rememberDevice(req, res, user)
     setSessionCookie(res, signSession(user))
     await recordActivity({ user, title: "Signed in", detail: user.email })
     res.json({ user: publicUser(user) })
@@ -127,18 +160,23 @@ authRouter.post(
   asyncHandler(async (req, res) => {
     const email = String(req.body?.email || "").trim().toLowerCase()
     if (!z.string().email().safeParse(email).success) return sendError(res, 400, "Enter the email you sign in with.")
-    const address = clientAddress(req)
+    const address = addressKey(clientAddress(req))
     const wait = Math.max(forgotEmails.blocked(email), forgotAddresses.blocked(address))
     if (wait) return sendError(res, 429, `Too many requests. Try again in ${minutes(wait)}.`)
     forgotEmails.hit(email)
     forgotAddresses.hit(address)
-    const user = await User.findOne({ email })
-    if (user && !user.bot) {
-      const { mail } = await mailPasswordLink(user, "reset")
-      if (mail.status !== "Sent") console.error(`Password reset email for a member: ${mail.status} ${mail.error || ""}`)
-      await recordActivity({ user, title: "Password reset requested", detail: user.email })
-    }
+    // Answered first and the email sent after, so the reply takes as long whether or not the email has an account.
     res.json({ ok: true, message: FORGOT_SENT })
+    try {
+      const user = await User.findOne({ email })
+      if (user && !user.bot) {
+        const { mail } = await mailPasswordLink(user, "reset")
+        if (mail.status !== "Sent") console.error(`Password reset email for a member: ${mail.status} ${mail.error || ""}`)
+        await recordActivity({ user, title: "Password reset requested", detail: user.email })
+      }
+    } catch (error) {
+      console.error("Password reset email failed", error)
+    }
   }),
 )
 
@@ -164,9 +202,16 @@ authRouter.post(
     user.passwordHash = await bcrypt.hash(password, 10)
     user.sessionVersion = (user.sessionVersion || 0) + 1
     await user.save()
+    // Every other way in ends: phones and browsers stop getting notifications (they carry message text), and the
+    // person's other links (an invitation, one an admin sent) stop working. This browser keeps its notifications
+    // (`keepEndpoint`, its push address, as with Sign out everywhere).
+    const keepEndpoint = String(req.body?.keepEndpoint || "")
     await NativeDevice.deleteMany({ userId: user._id })
+    await PushSubscription.deleteMany({ userId: user._id, ...(keepEndpoint ? { endpoint: { $ne: keepEndpoint } } : {}) })
+    await PasswordLink.updateMany({ userId: user._id, usedAt: null }, { $set: { usedAt: new Date() } })
     disconnectChat([user._id])
     forgetTries(user.email)
+    rememberDevice(req, res, user)
     setSessionCookie(res, signSession(user))
     await recordActivity({ user, title: link.purpose === "invite" ? "Password chosen" : "Password reset", detail: user.email })
     res.json({ user: publicUser(user) })
@@ -180,6 +225,7 @@ authRouter.post(
     const payload = sessionPayload(req)
     if (payload) {
       await endSession(payload)
+      disconnectSession(payload.sid)
       const user = await User.findById(payload.sub)
       if (user) await recordActivity({ user, title: "Signed out", detail: user.email })
     }
@@ -201,6 +247,7 @@ authRouter.post(
     const keepToken = String(req.body?.keepToken || "")
     await PushSubscription.deleteMany({ userId: req.user._id, ...(keepEndpoint ? { endpoint: { $ne: keepEndpoint } } : {}) })
     await NativeDevice.deleteMany({ userId: req.user._id, ...(keepToken ? { token: { $ne: keepToken } } : {}) })
+    rememberDevice(req, res, req.user)
     setSessionCookie(res, signSession(req.user))
     // Chat connections end everywhere; this page connects again with its new session, the others can't.
     disconnectChat([req.user._id])

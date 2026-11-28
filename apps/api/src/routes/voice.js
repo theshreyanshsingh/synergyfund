@@ -15,8 +15,11 @@ export const voiceRouter = Router()
 
 voiceRouter.use(requirePermission("agent.ask"))
 // Talk sends what is said to outside AI models: only once the person has agreed to the AI notice.
+// Only the settings (PATCH /) stay open: an admin can change the voice or turn Talk off without agreeing. (Every other
+// change goes by method, not path names, which Express matches in any case and with a trailing slash.)
 voiceRouter.use((req, res, next) => {
-  if (req.method !== "GET" && !req.user.aiConsentAt) return sendError(res, 403, AI_CONSENT_NEEDED)
+  const settings = req.method === "PATCH" && req.path.replace(/\/+$/, "") === ""
+  if (req.method !== "GET" && !settings && !req.user.aiConsentAt) return sendError(res, 403, AI_CONSENT_NEEDED)
   next()
 })
 

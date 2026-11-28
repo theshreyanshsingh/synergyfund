@@ -66,6 +66,11 @@ export function sameDay(a, b) {
   return left.getFullYear() === right.getFullYear() && left.getMonth() === right.getMonth() && left.getDate() === right.getDate()
 }
 
+// A house's chat room or its Billing room (shown by name, with no #).
+export function houseRoom(channel) {
+  return channel?.kind === "property" || channel?.kind === "billing"
+}
+
 export function channelTitle(channel, people, me) {
   if (!channel) return ""
   if (channel.kind === "direct") {

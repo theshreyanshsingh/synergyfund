@@ -5,6 +5,7 @@ import { recordActivity } from "../notify.js"
 import { agentSettings, chat, checkBudget, createMeter, modelKey, noteUsage } from "./llm.js"
 import { runAgent } from "./run.js"
 import { TOOLS } from "./tools.js"
+import { teamTimezone } from "../../lib/dates.js"
 
 // Talking with the Agent. The person speaks a turn, the page sends it here as audio, and the Agent answers aloud. Each
 // turn goes one of two ways:
@@ -140,7 +141,7 @@ export async function voiceSettings() {
 
 // "Friday 13 November 2026".
 function today() {
-  const part = (options) => new Date().toLocaleDateString("en-US", options)
+  const part = (options) => new Date().toLocaleDateString("en-US", { ...options, timeZone: teamTimezone() })
   return `${part({ weekday: "long" })} ${part({ day: "numeric" })} ${part({ month: "long" })} ${part({ year: "numeric" })}`
 }
 

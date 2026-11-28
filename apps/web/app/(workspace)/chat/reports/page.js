@@ -35,6 +35,8 @@ export default function ReportsPage() {
       await list.reload()
     } catch (err) {
       setError(err.message)
+      // Another admin already decided: show it where it now is.
+      if (err.status === 409) list.reload()
     } finally {
       setBusy("")
     }

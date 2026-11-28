@@ -1559,7 +1559,9 @@ export const TOOLS = [
         const people = await User.find({ bot: { $ne: true } }).select("_id name email").lean()
         const needle = who.toLowerCase()
         const exact = people.filter((person) => person.name.toLowerCase() === needle || String(person.email || "").toLowerCase() === needle || String(person._id) === who)
-        const loose = exact.length ? exact : people.filter((person) => person.name.toLowerCase().split(/\s+/).some((part) => part === needle) || person.name.toLowerCase().includes(needle))
+        // A whole name first ("Mel" is Mel Smith, not Pamela), then part of one only when no name matches whole.
+        const words = people.filter((person) => person.name.toLowerCase().split(/\s+/).includes(needle))
+        const loose = exact.length ? exact : words.length ? words : people.filter((person) => person.name.toLowerCase().includes(needle))
         if (loose.length !== 1) {
           return { success: false, error: loose.length ? `"${who}" matches ${loose.length} people: ${loose.slice(0, 6).map((person) => person.name).join(", ")}. Ask which one.` : `Nobody on the team is called "${who}". Check with list_team or ask the person.` }
         }

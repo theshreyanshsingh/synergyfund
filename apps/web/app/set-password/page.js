@@ -2,8 +2,9 @@
 
 import { Suspense, useEffect, useState } from "react"
 import Link from "next/link"
-import { useRouter, useSearchParams } from "next/navigation"
+import { useSearchParams } from "next/navigation"
 import { api } from "../../lib/api"
+import { pushEndpoint } from "../../lib/pwa"
 import { landingFor, useSession } from "../../components/shell/Providers"
 import { PasswordInput } from "../../components/ui/PasswordInput"
 
@@ -18,7 +19,6 @@ export default function SetPasswordPage() {
 }
 
 function SetPassword() {
-  const router = useRouter()
   const session = useSession()
   const token = useSearchParams().get("token") || ""
   const [link, setLink] = useState(null)
@@ -46,9 +46,13 @@ function SetPassword() {
     setPending(true)
     setError("")
     try {
-      const data = await api("/auth/password-link", { method: "POST", body: { token, password: form.password } })
+      // This browser's notifications stay on; every other browser's and phone's end.
+      const keepEndpoint = await pushEndpoint()
+      const data = await api("/auth/password-link", { method: "POST", body: { token, password: form.password, keepEndpoint } })
       session.setUser(data.user)
-      router.replace(landingFor(data.user))
+      // A full load, not a page change: the phone app registers for calls and notifications again only when a
+      // signed-in page loads, and choosing a password ended its old registration.
+      window.location.replace(landingFor(data.user))
     } catch (err) {
       setError(err.message)
       setPending(false)

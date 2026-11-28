@@ -362,7 +362,7 @@ function CatchUpCard({ bootstrap, calls }) {
   const missed = history.filter((call) => call.missed && new Date(call.startedAt).getTime() >= since && !history.some((later) => later.channelId === call.channelId && new Date(later.startedAt) > new Date(call.startedAt) && (later.joined || later.direction === "outgoing")))
   const loading = (!bootstrap.data && !bootstrap.error) || (!calls.data && !calls.error)
   const nothing = !directs.length && !mentions.length && !missed.length
-  const name = (channel) => (channel.kind === "direct" ? channelTitle(channel, people, me) : channel.kind === "property" ? channel.name : `#${channel.name}`)
+  const name = (channel) => (channel.kind === "direct" ? channelTitle(channel, people, me) : channel.kind === "property" || channel.kind === "billing" ? channel.name : `#${channel.name}`)
   return (
     <Card title="Catch up" link={<Link href="/messages" className="home-card-link">Messages</Link>}>
       {bootstrap.error && <p className="home-empty">{bootstrap.error}</p>}

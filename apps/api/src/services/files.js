@@ -119,7 +119,7 @@ export async function materializeStoredFile(file) {
   return { path: temp, cleanup: () => fs.promises.unlink(temp).catch(() => {}) }
 }
 
-const SAFE_INLINE = new Set(["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "image/heic", "application/pdf", "text/plain", "video/mp4", "video/quicktime", "video/webm", "video/x-m4v"])
+const SAFE_INLINE = new Set(["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "image/heic", "image/heif", "application/pdf", "text/plain", "video/mp4", "video/quicktime", "video/webm", "video/x-m4v"])
 
 // Byte ranges let videos play and skip ahead (iPhones and Safari will not play a video without them).
 function readRange(header, size) {
@@ -140,6 +140,7 @@ const TYPE_BY_NAME = [
   [/\.gif$/i, "image/gif"],
   [/\.webp$/i, "image/webp"],
   [/\.heic$/i, "image/heic"],
+  [/\.heif$/i, "image/heif"],
   [/\.mp4$/i, "video/mp4"],
   [/\.m4v$/i, "video/x-m4v"],
   [/\.mov$/i, "video/quicktime"],

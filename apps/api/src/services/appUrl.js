@@ -55,6 +55,15 @@ export function rememberAppOrigin(value) {
   seen = origin
 }
 
+// For links that carry a secret (choosing a password): never the address learned from requests, which a request can
+// set to any address trustedOrigin accepts. APP_URL when set, else the live site on the server, else (developing)
+// the usual address.
+export function linkOrigin() {
+  const chosen = parse(process.env.APP_URL)
+  if (chosen) return chosen.origin
+  return process.env.NODE_ENV === "production" ? LIVE_ORIGIN : appOrigin()
+}
+
 // The address people open SynergiFund at, for links in emails: APP_URL when set; otherwise the address the app is
 // being used at; otherwise the first public address in WEB_ORIGIN (which can list several, separated by commas).
 export function appOrigin() {

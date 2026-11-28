@@ -781,8 +781,17 @@ function TaskDraftCard({ draft }) {
       setStatus(data.task.status)
       setTaskId(data.task.taskId || "")
     } catch (err) {
-      setError(err.message)
-      if (err.status === 409 || err.status === 404) setStatus("closed")
+      const now = err.data?.task
+      // (Added for sure only once it has its task: a confirm still being made elsewhere could yet be put back.)
+      if (now && (now.status !== "saved" || now.taskId)) {
+        // Decided elsewhere (another tab or device): the card shows how it ended.
+        setStatus(now.status)
+        setTaskId(now.taskId || "")
+        setError(now.status === "saved" ? "" : err.message)
+      } else {
+        setError(err.message)
+        if (err.status === 409 || err.status === 404) setStatus("closed")
+      }
     } finally {
       setPending("")
     }

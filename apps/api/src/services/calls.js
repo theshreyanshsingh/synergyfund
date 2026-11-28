@@ -378,7 +378,7 @@ function stopRinging(state, userId, { reason = "", endpoint = "" } = {}) {
 
 function placeName(state) {
   if (state.channel.kind === "direct") return ""
-  return state.channel.kind === "property" ? state.channel.name : `#${state.channel.name}`
+  return state.channel.kind === "property" ? state.channel.name : state.channel.kind === "billing" ? "Billing" : `#${state.channel.name}`
 }
 
 // Every device with notifications on rings with "Name is calling you", like a phone,
@@ -608,6 +608,8 @@ export function registerCallHandlers(socket) {
     const media = data.media === "video" ? "video" : "audio"
     const found = await loadChannel(user, cleanId(data.channelId))
     if (!found) return reply({ error: "That conversation was not found." })
+    // A house's Billing room is for invoices and amounts owed: calls are made from the house's own room.
+    if (found.channel.kind === "billing") return reply({ error: "Calls aren't made from Billing. Call from the house's chat instead." })
     const channelId = String(found.channel._id)
     // Someone else may be starting a call here at this exact moment; join theirs instead of making a second one.
     const existing = byChannel.get(channelId)
@@ -981,7 +983,7 @@ export async function recheckCalls(channelId = "") {
     if (!live.has(state.id)) continue
     // The property is read again (someone may have been taken off it), and people added to the call from outside the
     // conversation stay in its audience.
-    const people = await audience(channel, channel.kind === "property" ? undefined : null).catch(() => null)
+    const people = await audience(channel, channel.kind === "property" || channel.kind === "billing" ? undefined : null).catch(() => null)
     if (people) state.audienceIds = [...new Set([...people.map((person) => String(person._id)), ...state.guestIds])]
     announce(state)
   }

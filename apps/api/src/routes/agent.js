@@ -1041,9 +1041,10 @@ async function openTaskDraft(req, res) {
     sendError(res, 404, "That task was not found.")
     return null
   }
-  const { status } = presentTaskDraft(draft)
-  if (status !== "pending") {
-    sendError(res, 409, TASK_CLOSED[status] || TASK_CLOSED.expired)
+  const shown = presentTaskDraft(draft)
+  if (shown.status !== "pending") {
+    // With the card as it now is, so a card already added from another tab or device shows "Task added".
+    res.status(409).json({ error: TASK_CLOSED[shown.status] || TASK_CLOSED.expired, task: shown })
     return null
   }
   return draft
@@ -1057,7 +1058,10 @@ agentRouter.post(
     if (!draft) return
     // Taken first, so a second tap can't add it twice; put back if the task can't be made.
     const taken = await AgentTaskDraft.findOneAndUpdate({ _id: draft._id, status: "pending" }, { status: "saved", decidedAt: new Date() }, { new: true })
-    if (!taken) return sendError(res, 409, TASK_CLOSED.saved)
+    if (!taken) {
+      const now = await AgentTaskDraft.findById(draft._id)
+      return res.status(409).json({ error: TASK_CLOSED.saved, ...(now ? { task: presentTaskDraft(now) } : {}) })
+    }
     const body = {
       title: taken.title,
       priority: taken.priority || "Medium",

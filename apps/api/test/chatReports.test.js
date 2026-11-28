@@ -100,4 +100,9 @@ test("Keep closes every open report of the same message and leaves the message",
   assert.ok(!(await ChatMessage.findById(messageId)).deletedAt)
   assert.equal(await ChatReport.countDocuments({ messageId, status: "Open" }), 0)
   assert.equal((await call("ann", "POST", `/reports/${new mongoose.Types.ObjectId()}/dismiss`)).status, 404)
+  // Remove pressed on a stale page after it was kept: the decision stands, the message stays.
+  const late = await call("ann", "POST", `/reports/${report.id}/remove`)
+  assert.equal(late.status, 409)
+  assert.match(late.body.error, /already kept this message/)
+  assert.ok(!(await ChatMessage.findById(messageId)).deletedAt)
 })

@@ -1,4 +1,5 @@
 import { PERMISSIONS, chatTitleFromPrompt } from "@synergifund/shared"
+import { teamTimezone } from "../../lib/dates.js"
 import { AgentThread } from "../../models/index.js"
 import { chat, createMeter, createUsageTracker } from "./llm.js"
 import { modelTakes, providerSlug, providerSlugs } from "./catalog.js"
@@ -86,8 +87,9 @@ function within(promise, ms) {
   return Promise.race([promise, new Promise((resolve) => { timer = setTimeout(() => resolve(null), ms) })]).finally(() => clearTimeout(timer))
 }
 
+// The day on the team's clock, not the server's (often UTC: hours ahead by evening), so "by Friday" lands right.
 function today() {
-  return new Date().toLocaleDateString("en-US", { weekday: "long", year: "numeric", month: "long", day: "numeric" })
+  return new Date().toLocaleDateString("en-US", { weekday: "long", year: "numeric", month: "long", day: "numeric", timeZone: teamTimezone() })
 }
 
 function describeTools(tools) {

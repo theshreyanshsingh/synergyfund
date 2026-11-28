@@ -8,18 +8,19 @@ testEnv()
 process.env.JWT_SECRET = "teammate-consent-test"
 process.env.OPENROUTER_API_KEY = "test-not-a-key"
 const sent = []
+let reply = ""
 const realFetch = globalThis.fetch
 globalThis.fetch = async (url, options) => {
   if (String(url).includes("/chat/completions")) {
     sent.push(JSON.parse(options.body))
-    const content = JSON.stringify({ lineItems: [], draw: { needed: false }, message: "", memory: "" })
+    const content = JSON.stringify({ lineItems: [], draw: { needed: false }, message: reply, memory: "" })
     return new Response(JSON.stringify({ choices: [{ message: { content } }], usage: { prompt_tokens: 10, completion_tokens: 5 } }), { status: 200, headers: { "Content-Type": "application/json" } })
   }
   return realFetch(url, options)
 }
 const mongo = await startMongo()
 const { default: mongoose } = await import("mongoose")
-const { AgentSetting, ChatChannel, ChatMessage, PhotoSet, Property, User } = await import("../src/models/index.js")
+const { AgentSetting, ChatChannel, ChatMessage, PhotoSet, Property, SiteWatch, User } = await import("../src/models/index.js")
 const { reviewProperty, teammateSettings, ensureTeammate } = await import("../src/services/siteAgent.js")
 
 let house
@@ -83,4 +84,45 @@ test("asked by someone who hasn't agreed, the teammate says how to agree and sen
   await reviewProperty(String(house._id), { reply: true, force: true })
   assert.equal(sent.length, before + 1)
   assert.match(sentText(sent.at(-1)), /is the tile order in now\?/)
+})
+
+test("the note on how to agree goes to the person who asked, once, and a question from someone who agreed still gets answered", async () => {
+  const settings = await teammateSettings({ fresh: true })
+  const bot = await ensureTeammate(settings)
+  await User.updateOne({ _id: people.rae._id }, { $unset: { aiConsentAt: 1 } })
+  await SiteWatch.updateOne({ propertyId: house._id }, { $unset: { consentNotices: 1 } })
+  const notes = () => ChatMessage.countDocuments({ channelId: channel._id, userId: bot._id, text: /I can't read your messages yet/ })
+  const before = await notes()
+  const calls = sent.length
+  // Cy (agreed) asks; Rae (not agreed) writes just after, in the same wait.
+  await ChatMessage.create({ channelId: channel._id, userId: people.cy._id, userName: "Cy Tiler", text: `<@${bot._id}> when is the tile delivery?`, mentionIds: [bot._id] })
+  await ChatMessage.create({ channelId: channel._id, userId: people.rae._id, userName: "Rae Builder", text: "Rae unrelated words" })
+  await reviewProperty(String(house._id), { reply: true, askers: [String(people.cy._id)] })
+  assert.equal(sent.length, calls + 1)
+  assert.match(sentText(sent.at(-1)), /when is the tile delivery\?/)
+  assert.doesNotMatch(sentText(sent.at(-1)), /Rae unrelated words/)
+  assert.equal(await notes(), before)
+  // Rae asks twice: told once.
+  await ChatMessage.create({ channelId: channel._id, userId: people.rae._id, userName: "Rae Builder", text: `<@${bot._id}> hello?`, mentionIds: [bot._id] })
+  assert.equal((await reviewProperty(String(house._id), { reply: true, askers: [String(people.rae._id)] })).skipped, "not agreed")
+  await ChatMessage.create({ channelId: channel._id, userId: people.rae._id, userName: "Rae Builder", text: `<@${bot._id}> hello again?`, mentionIds: [bot._id] })
+  assert.equal((await reviewProperty(String(house._id), { reply: true, askers: [String(people.rae._id)] })).skipped, "not agreed")
+  assert.equal(await notes(), before + 1)
+  assert.equal(sent.length, calls + 1)
+})
+
+test("the reply mentions the person who asked, even when someone else wrote after them", async () => {
+  const settings = await teammateSettings({ fresh: true })
+  const bot = await ensureTeammate(settings)
+  await User.updateOne({ _id: people.rae._id }, { $set: { aiConsentAt: new Date() } })
+  await ChatMessage.create({ channelId: channel._id, userId: people.cy._id, userName: "Cy Tiler", text: `<@${bot._id}> is the tile here yet?`, mentionIds: [bot._id] })
+  await ChatMessage.create({ channelId: channel._id, userId: people.rae._id, userName: "Rae Builder", text: "Heading out now" })
+  reply = "It arrives Thursday morning."
+  try {
+    await reviewProperty(String(house._id), { reply: true, askers: [String(people.cy._id)] })
+  } finally {
+    reply = ""
+  }
+  const answer = await ChatMessage.findOne({ channelId: channel._id, userId: bot._id }).sort({ createdAt: -1 })
+  assert.equal(answer.text, `<@${people.cy._id}> It arrives Thursday morning.`)
 })

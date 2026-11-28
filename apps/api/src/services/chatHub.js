@@ -1,6 +1,6 @@
 import jwt from "jsonwebtoken"
 import { Server } from "socket.io"
-import { User } from "../models/index.js"
+import { SignedOutSession, User } from "../models/index.js"
 import { audience, loadChannel, usesChat } from "./chat.js"
 import { leaveCallsFor, recheckCalls, registerCallHandlers } from "./calls.js"
 import { defaultOrigin, trustedOrigin } from "./appUrl.js"
@@ -17,8 +17,9 @@ function announce(userId, isAdmin, isOnline) {
 }
 
 // With the session's version: a token from before a password reset or change no longer connects.
-export function socketToken(user) {
-  return jwt.sign({ sub: String(user._id), purpose: SOCKET_PURPOSE, sv: Number(user.sessionVersion) || 0 }, process.env.JWT_SECRET, { expiresIn: "10m" })
+// `sid`: the sign-in session the page connects for, so signing out of it ends its live connection too.
+export function socketToken(user, sid = "") {
+  return jwt.sign({ sub: String(user._id), purpose: SOCKET_PURPOSE, sv: Number(user.sessionVersion) || 0, ...(sid ? { sid: String(sid) } : {}) }, process.env.JWT_SECRET, { expiresIn: "10m" })
 }
 
 export function allowedOrigins() {
@@ -50,7 +51,9 @@ export function attachChatSockets(server) {
       const user = await User.findById(payload.sub)
       if (!user || !usesChat(user)) throw new Error("No user")
       if ((Number(payload.sv) || 0) !== (Number(user.sessionVersion) || 0)) throw new Error("Signed out")
+      if (payload.sid && (await SignedOutSession.exists({ sid: String(payload.sid) }))) throw new Error("Signed out")
       socket.data.user = user
+      socket.data.sid = payload.sid ? String(payload.sid) : ""
       next()
     } catch {
       next(new Error("unauthorized"))
@@ -62,6 +65,7 @@ export function attachChatSockets(server) {
     const id = String(user._id)
     const guest = user.role === "contractor"
     socket.join(`user:${id}`)
+    if (socket.data.sid) socket.join(`sid:${socket.data.sid}`)
     socket.join(guest ? "guests" : "staff")
     const before = online.get(id) || 0
     online.set(id, before + 1)
@@ -208,6 +212,12 @@ async function refreshSocketUsers(ids) {
 export function disconnectChat(userIds) {
   if (!io) return
   for (const id of userIds.map(String)) io.in(`user:${id}`).disconnectSockets(true)
+}
+
+// Ends the live connections of one signed-out session (its page, and any copy of its token).
+export function disconnectSession(sid) {
+  if (!io || !sid) return
+  io.in(`sid:${sid}`).disconnectSockets(true)
 }
 
 export function emitToUsers(userIds, event, payload) {

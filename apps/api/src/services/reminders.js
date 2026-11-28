@@ -3,15 +3,18 @@ import { Bill, Loan, Property, ScheduledRun, Task, User } from "../models/index.
 import { attentionItems } from "../routes/workspace.js"
 import { publicUser } from "../lib/serialize.js"
 import { teamHour, teamToday } from "../lib/dates.js"
+import { devServer } from "../lib/runtime.js"
 import { notify } from "./notify.js"
 
 // The morning reminder: once a day, after REMINDER_HOUR on the team's clock (7 AM unless set), each person gets one
 // notification (in the app, on their phone and by email) with what needs them today, and nothing when nothing does:
 // - their tasks due today or overdue;
-// - for people who handle money (expenses.approve: admins and finance): payments due within 3 days or overdue, loan
+// - for people who handle money (expenses.approve: admins and finance; never contractors, who don't see payments or
+//   other houses even when they may approve expenses): payments due within 3 days or overdue, loan
 //   payments coming up, loans behind or maturing within 14 days, and insurance expiring within 14 days. The same items
 //   as Overview's "Needs attention".
-// REMINDERS=off turns it off.
+// REMINDERS=off turns it off. `npm run dev` (lib/runtime.js) leaves them to the server unless REMINDERS=on, so a
+// laptop on the live database never sends the team's reminders (or claims the day before the server does).
 export const REMINDER_HOUR = Number.isFinite(Number(process.env.REMINDER_HOUR)) && process.env.REMINDER_HOUR !== "" ? Number(process.env.REMINDER_HOUR) : 7
 const RUN_NAME = "daily-reminders"
 const MAX_LINES = 8
@@ -63,7 +66,7 @@ function moneyLine(item, today) {
 export async function buildReminders(today = teamToday()) {
   const people = await User.find({ bot: { $ne: true } })
   const tasks = await Task.find({ done: false, assigneeId: { $ne: null }, due: { $ne: "", $lte: today } }).sort({ due: 1 }).lean()
-  const handlesMoney = people.filter((person) => permissionsFor(publicUser(person)).includes("expenses.approve"))
+  const handlesMoney = people.filter((person) => person.role !== "contractor" && permissionsFor(publicUser(person)).includes("expenses.approve"))
   const money = handlesMoney.length ? await moneyItems(today) : []
   const propertyIds = [...new Set(tasks.map((task) => String(task.propertyId || "")).filter(Boolean))]
   const names = new Map((await Property.find({ _id: { $in: propertyIds } }).select("_id address").lean()).map((property) => [String(property._id), property.address]))
@@ -126,7 +129,8 @@ export async function sendDailyReminders({ now = new Date(), force = false } = {
 let timer = null
 
 export function startReminders() {
-  if (String(process.env.REMINDERS || "").toLowerCase() === "off" || timer) return
+  const setting = String(process.env.REMINDERS || "").toLowerCase()
+  if (setting === "off" || timer || (devServer() && setting !== "on")) return
   const tick = () => sendDailyReminders().catch((error) => console.error("Daily reminders failed", error))
   timer = setInterval(tick, 10 * 60 * 1000)
   timer.unref?.()

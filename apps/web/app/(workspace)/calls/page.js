@@ -587,7 +587,7 @@ function AddFavorite({ boot, me, people, favorites, onClose, onAdd }) {
   // People whose one-to-one chat is already a favourite are left out.
   const taken = new Set((boot?.channels || []).filter((channel) => favoriteSet.has(channel.id) && channel.kind === "direct" && (channel.memberIds || []).length === 2).flatMap((channel) => channel.memberIds))
   const everyone = (boot?.people || []).filter((person) => person.id !== me && !person.bot && !taken.has(person.id) && (!needle || person.name.toLowerCase().includes(needle) || (person.email || "").toLowerCase().includes(needle)))
-  const rooms = (boot?.channels || []).filter((channel) => !favoriteSet.has(channel.id) && (channel.kind !== "direct" || (channel.memberIds || []).length > 2) && (!needle || channelTitle(channel, people, me).toLowerCase().includes(needle)))
+  const rooms = (boot?.channels || []).filter((channel) => channel.kind !== "billing" && !favoriteSet.has(channel.id) && (channel.kind !== "direct" || (channel.memberIds || []).length > 2) && (!needle || channelTitle(channel, people, me).toLowerCase().includes(needle)))
 
   async function pickPerson(person) {
     setPending(person.id)
@@ -651,7 +651,7 @@ function NewCall({ boot, me, people, onClose, onStart }) {
   const [pending, setPending] = useState(false)
   const needle = query.trim().toLowerCase()
   const everyone = (boot?.people || []).filter((person) => person.id !== me && !person.bot && (!needle || person.name.toLowerCase().includes(needle) || (person.email || "").toLowerCase().includes(needle)))
-  const rooms = (boot?.channels || []).filter((channel) => channel.kind !== "direct" && (!needle || channelTitle(channel, people, me).toLowerCase().includes(needle)))
+  const rooms = (boot?.channels || []).filter((channel) => channel.kind !== "direct" && channel.kind !== "billing" && (!needle || channelTitle(channel, people, me).toLowerCase().includes(needle)))
 
   async function callPeople(media) {
     if (!picked.length) {

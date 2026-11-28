@@ -3,6 +3,7 @@
 import { useRef, useState } from "react"
 import { FormSheet } from "../ui/FormSheet"
 import { PhotoViewer } from "../ui/PhotoViewer"
+import { Icon } from "../ui/Icon"
 import { CompsMap } from "./CompsMap"
 import { shotPlaces } from "../../lib/photoPlace"
 import { CameraCapture, prepareFile } from "../photos/CameraCapture"
@@ -90,6 +91,9 @@ function PhotoInfo({ photo, house }) {
 // house or with no location.
 export function FiledPhotos({ photos, house = null }) {
   const [viewing, setViewing] = useState(-1)
+  // Photos this browser couldn't show (an iPhone's HEIC on Chrome or Android, or a file missing from storage): a tile
+  // that says so, with a download, instead of a broken image.
+  const [unshown, setUnshown] = useState([])
   if (!photos.length) return <p className="property-missing">No photos yet.</p>
   const shown = photos.map((photo) => ({ ...photo, url: photo.url || `/api/documents/${photo.id}/raw`, download: `/api/documents/${photo.id}/download` }))
   const staff = (photo) => "capture" in photo
@@ -102,14 +106,22 @@ export function FiledPhotos({ photos, house = null }) {
         const flag = staff(photo) && capture && (capture.status !== "shared" ? "No location" : miles != null && miles > FAR_MILES ? `${distanceLabel(miles)} away` : "")
         return (
           <figure key={photo.id} className="property-photo" data-photo={photo.id}>
-            <a href={photo.url} target="_blank" rel="noreferrer" onClick={(event) => {
-              if (event.metaKey || event.ctrlKey || event.shiftKey) return
-              event.preventDefault()
-              setViewing(index)
-            }}>
-              <img src={photo.url} alt={photo.name} loading="lazy" />
-              {flag && <span className={capture.status === "shared" ? "photo-flag is-far" : "photo-flag"}>{flag}</span>}
-            </a>
+            {unshown.includes(photo.id) ? (
+              <a className="photo-unshown" href={photo.download}>
+                <Icon name="image" size={18} />
+                <span>{/\.(heic|heif)$/i.test(photo.name || "") ? "This browser can't show HEIC photos." : "This photo can't be shown."}</span>
+                <b>Download</b>
+              </a>
+            ) : (
+              <a href={photo.url} target="_blank" rel="noreferrer" onClick={(event) => {
+                if (event.metaKey || event.ctrlKey || event.shiftKey) return
+                event.preventDefault()
+                setViewing(index)
+              }}>
+                <img src={photo.url} alt={photo.name} loading="lazy" onError={() => setUnshown((list) => (list.includes(photo.id) ? list : [...list, photo.id]))} />
+                {flag && <span className={capture.status === "shared" ? "photo-flag is-far" : "photo-flag"}>{flag}</span>}
+              </a>
+            )}
             {photo.addedOn && <figcaption>Added {addedLabel(photo.addedOn)}</figcaption>}
           </figure>
         )
@@ -220,7 +232,7 @@ function AddPhotos({ property, onClose, onAdded }) {
             emptyText="No photos yet. Take some or choose them from your library."
             actions={<button type="button" className="photo-pick" onClick={() => picker.current?.click()} disabled={shots.length >= MAX_PHOTOS}>Choose from library</button>}
           />
-          <input ref={picker} name="library" type="file" accept="image/*,.heic,.heif" multiple hidden onChange={choose} />
+          <input ref={picker} name="library" type="file" accept="image/*" multiple hidden onChange={choose} />
         </div>
         <label className="field wide"><span>What changed on site (optional)</span><input name="note" value={note} onChange={(event) => setNote(event.target.value)} maxLength={500} /></label>
       </div>

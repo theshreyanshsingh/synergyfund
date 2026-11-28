@@ -83,6 +83,12 @@ test("each person gets what's due for them; nobody with nothing due gets anythin
   const rae = by.get("rae@t.test")
   assert.equal(rae.title, "Today: 1 task due")
   assert.doesNotMatch(rae.body, /Payments/)
+  // A contractor allowed to approve expenses still isn't sent the houses' payments and loans.
+  await User.updateOne({ _id: people.rae._id }, { $set: { extraPermissions: ["expenses.approve"] } })
+  const again = (await buildReminders(today)).find((item) => item.user.email === "rae@t.test")
+  await User.updateOne({ _id: people.rae._id }, { $unset: { extraPermissions: 1 } })
+  assert.equal(again.title, "Today: 1 task due")
+  assert.doesNotMatch(again.body, /Payments|Kiavi|taxes/)
 
   const ann = by.get("ann@t.test")
   assert.match(ann.title, /^Today: 3 payments and deadlines$/)

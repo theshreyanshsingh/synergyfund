@@ -76,6 +76,13 @@ async function ask(prompt, day) {
     return
   }
   const name = repeatName(prompt)
+  // Nothing of theirs goes to the outside AI until they agree to the AI notice (as when they ask in the Agent).
+  if (!user.aiConsentAt) {
+    const why = "Open the Agent and agree to the AI notice: its answers come from outside AI models."
+    await AgentPrompt.updateOne({ _id: prompt._id }, { $set: { lastRunAt: new Date(), lastError: `Not asked: ${why}` }, $unset: { runningAt: 1 } }, { timestamps: false })
+    await notify({ userIds: [user._id], title: `${name} was not asked today`, body: why, href: "/knowledge", event: "agent.repeat", email: false })
+    return
+  }
   // This month's AI budget is used up: not asked today, and the person hears why.
   const budget = await budgetState()
   if (budget.reached) {

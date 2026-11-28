@@ -683,6 +683,8 @@ export const SiteWatch = register(
       lastDrawAlertAt: Date,
       drawTaskId: { type: Schema.Types.ObjectId, ref: "Task" },
       lastReplyAt: Date,
+      // When each person who hasn't agreed to the AI notice was last told how (user id → time).
+      consentNotices: { type: Map, of: Date },
     },
     { timestamps: true },
   ),
@@ -1139,7 +1141,8 @@ export const ChatChannel = register(
   "ChatChannel",
   new Schema(
     {
-      kind: { type: String, enum: ["general", "channel", "property", "direct"], required: true },
+      // "billing": a house's Billing room, beside its "property" room: the same people, for invoices and amounts owed.
+      kind: { type: String, enum: ["general", "channel", "property", "billing", "direct"], required: true },
       name: { type: String, default: "" },
       topic: { type: String, default: "" },
       private: { type: Boolean, default: false },
@@ -1157,6 +1160,7 @@ export const ChatChannel = register(
   )
     .index({ kind: 1 })
     .index({ propertyId: 1 }, { unique: true, partialFilterExpression: { kind: "property" } })
+    .index({ propertyId: 1, kind: 1 }, { name: "billing_propertyId_unique", unique: true, partialFilterExpression: { kind: "billing" } })
     .index({ directKey: 1 }, { unique: true, partialFilterExpression: { kind: "direct" } })
     .index({ kind: 1, name: 1 }, { unique: true, partialFilterExpression: { kind: "general" } }),
 )

@@ -14,6 +14,7 @@ export async function api(path, options = {}) {
     if (response.status === 401 && !path.startsWith("/auth/") && typeof window !== "undefined") window.dispatchEvent(new Event(SIGNED_OUT))
     const error = new Error(data.error || "Request failed")
     error.status = response.status
+    error.data = data
     throw error
   }
   return data

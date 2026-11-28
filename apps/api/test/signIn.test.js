@@ -109,3 +109,42 @@ test("after 5 wrong passwords from one address, sign-in waits there, even for th
   const burst = await Promise.all(Array.from({ length: 8 }, () => login("bo@t.test", "wrong-password", "198.51.100.9")))
   assert.ok(burst.filter((item) => item.status === 429).length >= 3)
 })
+
+test("strangers' wrong guesses from many places can't lock the owner out of a device they signed in on before", async () => {
+  // Cy signs in on their phone (it is marked as known), then 50 wrong guesses come from 10 other addresses.
+  const phone = await fetch(`${base}/auth/login`, { method: "POST", headers: { "Content-Type": "application/json", "CF-Connecting-IP": "192.0.2.50" }, body: JSON.stringify({ email: "cy@t.test", password: "right-password" }) })
+  assert.equal(phone.status, 200)
+  const known = phone.headers.getSetCookie().find((line) => line.startsWith("sf_known=")).split(";")[0]
+  for (let i = 0; i < 50; i += 1) await login("cy@t.test", "wrong-password", `198.18.0.${Math.floor(i / 5)}`)
+  // A device that never signed in waits (the email-wide limit)...
+  assert.equal((await login("cy@t.test", "right-password", "192.0.2.51")).status, 429)
+  // ...and Cy's own phone still signs in.
+  const again = await fetch(`${base}/auth/login`, { method: "POST", headers: { "Content-Type": "application/json", "CF-Connecting-IP": "192.0.2.50", Cookie: known }, body: JSON.stringify({ email: "cy@t.test", password: "right-password" }) })
+  assert.equal(again.status, 200)
+  // A mark for another account (Bo's) doesn't help, nor a made-up one.
+  const bo = await fetch(`${base}/auth/login`, { method: "POST", headers: { "Content-Type": "application/json", "CF-Connecting-IP": "192.0.2.53" }, body: JSON.stringify({ email: "bo@t.test", password: "right-password" }) })
+  const boMark = bo.headers.getSetCookie().find((line) => line.startsWith("sf_known=")).split(";")[0]
+  for (const cookie of [boMark, "sf_known=not-a-real-mark"]) {
+    const other = await fetch(`${base}/auth/login`, { method: "POST", headers: { "Content-Type": "application/json", "CF-Connecting-IP": "192.0.2.52", Cookie: cookie }, body: JSON.stringify({ email: "cy@t.test", password: "right-password" }) })
+    assert.equal(other.status, 429)
+  }
+  // Sign out everywhere ends the old marks (say, one a thief got with a stolen password); this device gets a new one.
+  const token = again.headers.getSetCookie().find((line) => line.startsWith("sf_session=")).split(";")[0].slice("sf_session=".length)
+  const everywhere = await fetch(`${base}/auth/sign-out-everywhere`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: "{}" })
+  assert.equal(everywhere.status, 200)
+  const fresh = everywhere.headers.getSetCookie().find((line) => line.startsWith("sf_known=")).split(";")[0]
+  assert.notEqual(fresh, known)
+  const stale = await fetch(`${base}/auth/login`, { method: "POST", headers: { "Content-Type": "application/json", "CF-Connecting-IP": "192.0.2.54", Cookie: known }, body: JSON.stringify({ email: "cy@t.test", password: "right-password" }) })
+  assert.equal(stale.status, 429)
+  const renewed = await fetch(`${base}/auth/login`, { method: "POST", headers: { "Content-Type": "application/json", "CF-Connecting-IP": "192.0.2.55", Cookie: fresh }, body: JSON.stringify({ email: "cy@t.test", password: "right-password" }) })
+  assert.equal(renewed.status, 200)
+})
+
+test("right passwords don't count toward an address's limit, and an IPv6 network counts as one address", async () => {
+  // 40 people signing in right from one office address in 15 minutes: none waits.
+  for (let i = 0; i < 40; i += 1) assert.equal((await login("bo@t.test", "right-password", "203.0.113.200")).status, 200)
+  // Wrong guesses spread across one /64 are counted together.
+  for (let i = 0; i < 5; i += 1) await login("ann@t.test", "wrong-password", `2001:db8:5:6::${i + 1}`)
+  assert.equal((await login("ann@t.test", "right-password", "2001:db8:5:6::99")).status, 429)
+  assert.equal((await login("ann@t.test", "right-password", "2001:db8:5:7::1")).status, 200)
+})

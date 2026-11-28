@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import { can, drawHealth, drawPulled, isPendingDraw, propertyDrawFigures } from "@synergifund/shared"
 import { BudgetEditor, DrawEditor, ScopeEditor } from "../../../components/draws/DrawEditor"
 import { DrawImport } from "../../../components/draws/DrawImport"
+import { DeletePropertySheet } from "../../../components/properties/DeletePropertySheet"
 import { FormSheet, InfoSheet } from "../../../components/ui/FormSheet"
 import { HeaderActions } from "../../../components/ui/HeaderActions"
 import { SortableList, useSortableRow } from "../../../components/ui/Sortable"
@@ -21,7 +22,9 @@ export default function DrawsPage() {
   const session = useSession()
   const data = useApi("/draws")
   const writable = session?.user && can(session.user, "draws.write")
-  const canDeleteProperty = session?.user && can(session.user, "properties.write")
+  // Deleting a house is for admins, through the same sheet as on its page (the address typed when it has money records).
+  const canDeleteProperty = session?.user?.role === "admin"
+  const canArrange = session?.user && can(session.user, "properties.write")
   const canImport = writable && can(session.user, "imports.run")
   const importInput = useRef(null)
   const [importBusy, setImportBusy] = useState("")
@@ -35,6 +38,7 @@ export default function DrawsPage() {
   const [selecting, setSelecting] = useState(false)
   const [selected, setSelected] = useState([])
   const [bulkBusy, setBulkBusy] = useState("")
+  const [deletingId, setDeletingId] = useState("")
   const [bulkNote, setBulkNote] = useState(null)
   const [adding, setAdding] = useState(false)
   const [error, setError] = useState("")
@@ -75,7 +79,7 @@ export default function DrawsPage() {
     data.reload()
   }
 
-  const dragEnabled = Boolean(canDeleteProperty) && sort.key === "custom" && !query.trim() && !selecting
+  const dragEnabled = Boolean(canArrange) && sort.key === "custom" && !query.trim() && !selecting
 
   useChatEvents({
     "properties:reordered": () => {
@@ -131,7 +135,7 @@ export default function DrawsPage() {
     const chosen = projects.filter((project) => selected.includes(project.id))
     if (!chosen.length) return
     const names = chosen.slice(0, 5).map((project) => project.address).join("\n")
-    if (!window.confirm(`Delete ${chosen.length === 1 ? "this property" : `${chosen.length} properties`} for good?\n\n${names}${chosen.length > 5 ? `\n…and ${chosen.length - 5} more` : ""}\n\nThis removes each property with its draws, costs, documents links and chat room. It cannot be undone.`)) return
+    if (!window.confirm(`Delete ${chosen.length === 1 ? "this property" : `${chosen.length} properties`} for good?\n\n${names}${chosen.length > 5 ? `\n…and ${chosen.length - 5} more` : ""}\n\nThis removes each property with its draws, costs, documents links and chat rooms. It cannot be undone.`)) return
     setBulkBusy("delete")
     setBulkNote(null)
     const failed = []
@@ -139,7 +143,8 @@ export default function DrawsPage() {
       try {
         await api(`/properties/${project.id}`, { method: "DELETE" })
       } catch (err) {
-        failed.push(`${project.address}: ${err.message}`)
+        // A house with loans, draws, costs or payments is deleted on its own, with its address typed.
+        failed.push(`${project.address}: ${err.status === 409 ? "it has money records, so open it and use Remove to delete it on its own" : err.message}`)
       }
     }
     setBulkBusy("")
@@ -150,10 +155,8 @@ export default function DrawsPage() {
     await data.reload()
   }
 
-  async function removeProperty(project) {
-    if (!window.confirm(`Delete ${project.address}? This removes the property, its draws, and its records.`)) return
-    await api(`/properties/${project.id}`, { method: "DELETE" })
-    data.reload()
+  function removeProperty(project) {
+    setDeletingId(project.id)
   }
 
   async function saveSheetValue({ project, column, draw, value, confirmed = false }) {
@@ -352,6 +355,7 @@ export default function DrawsPage() {
       {addProject && (
         <DrawEditor project={addProject} onClose={() => setAddFor("")} onSaved={() => { setAddFor(""); data.reload() }} />
       )}
+      {deletingId && <DeletePropertySheet id={deletingId} onClose={() => setDeletingId("")} onDeleted={() => { setDeletingId(""); data.reload() }} />}
     </div>
   )
 }

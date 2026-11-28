@@ -1,11 +1,13 @@
 import { createHash, randomBytes } from "node:crypto"
 import { PasswordLink, User } from "../models/index.js"
-import { appOrigin } from "./appUrl.js"
+import { linkOrigin } from "./appUrl.js"
 import { sendMail } from "./notify.js"
 
 // Links to set a password, so a password is never sent by email: "Forgot password" on the sign-in page (good for an
 // hour), one an admin sends from Members (3 days) and a new member's invitation (a week). Only a hash of the secret is
-// stored, a link works once, and making a new link for someone ends their older ones.
+// stored, a link works once, and making a new link for someone ends their older ones (a "Forgot password" request,
+// which anyone can make, ends only older ones of its own kind: never an invitation or a link an admin sent). Choosing
+// a password from any link ends the rest.
 export const LINK_HOURS = { reset: 1, admin: 3 * 24, invite: 7 * 24 }
 
 const hash = (token) => createHash("sha256").update(String(token)).digest("hex")
@@ -13,9 +15,9 @@ const hash = (token) => createHash("sha256").update(String(token)).digest("hex")
 export async function createPasswordLink(user, purpose) {
   const token = randomBytes(32).toString("base64url")
   const now = new Date()
-  await PasswordLink.updateMany({ userId: user._id, usedAt: null }, { $set: { usedAt: now } })
+  await PasswordLink.updateMany({ userId: user._id, usedAt: null, ...(purpose === "reset" ? { purpose: "reset" } : {}) }, { $set: { usedAt: now } })
   await PasswordLink.create({ userId: user._id, tokenHash: hash(token), purpose, expiresAt: new Date(now.getTime() + LINK_HOURS[purpose] * 60 * 60 * 1000) })
-  return { token, path: `/set-password?token=${token}`, url: `${appOrigin()}/set-password?token=${token}` }
+  return { token, path: `/set-password?token=${token}`, url: `${linkOrigin()}/set-password?token=${token}` }
 }
 
 // The link and its person, while it can still be used.
@@ -69,6 +71,6 @@ function wording(user, purpose, by, passwordSet) {
 export async function mailPasswordLink(user, purpose, { by = "An administrator", passwordSet = false, details = [] } = {}) {
   const made = await createPasswordLink(user, purpose)
   const words = wording(user, purpose, by, passwordSet)
-  const mail = await sendMail({ people: [user], title: words.title, body: words.body, details, href: made.path, button: words.button, event: words.event })
+  const mail = await sendMail({ people: [user], title: words.title, body: words.body, details, href: made.url, button: words.button, event: words.event })
   return { mail, link: made.url }
 }

@@ -222,7 +222,7 @@ export default function ExpensesPage() {
               {canApprove && row.book === "Request" && !["Approved", "Rejected"].includes(row.status) && (
                 <>
                   <button type="button" disabled={busyId === row.id} onClick={(event) => { event.stopPropagation(); decide(row.id, "approve") }}>Approve</button>
-                  {row.status !== "Needs information" && <button type="button" disabled={busyId === row.id} onClick={(event) => { event.stopPropagation(); setAsking({ row, action: "needs_information" }) }}>Ask</button>}
+                  {row.status !== "Needs information" && row.canAnswer && <button type="button" disabled={busyId === row.id} onClick={(event) => { event.stopPropagation(); setAsking({ row, action: "needs_information" }) }}>Ask</button>}
                   <button type="button" disabled={busyId === row.id} onClick={(event) => { event.stopPropagation(); setAsking({ row, action: "reject" }) }}>Reject</button>
                 </>
               )}
@@ -393,7 +393,7 @@ function ExpenseSheet({ item, properties, canEdit, canApprove, canReapply, camer
         {canApprove && (
           <div className="row-actions" style={{ marginTop: 16 }}>
             <button type="button" disabled={busy} onClick={() => onDecide("approve")}>Approve</button>
-            {item.status !== "Needs information" && <button type="button" disabled={busy} onClick={() => onDecide("needs_information")}>Ask for info</button>}
+            {item.status !== "Needs information" && item.canAnswer && <button type="button" disabled={busy} onClick={() => onDecide("needs_information")}>Ask for info</button>}
             <button type="button" disabled={busy} onClick={() => onDecide("reject")}>Reject</button>
           </div>
         )}

@@ -3,6 +3,7 @@ import { Router } from "express"
 import { BEHIND_STATUSES, can, drawPulled, ensureTaskPermissions, insurancePolicies, isPaidOff, loanStatus, loanType, LOAN_TYPES, isRole, NOT_OWNED_STAGES, PAYING_ENTITIES, PAYMENT_CATEGORIES, PAYMENT_RECURRENCES, permissionOverrides, permissionsFor, PERMISSIONS, loansEndedWithSale, policyActive, policyName, policyPaymentAmount, policyTitle, propertyDrawFigures, ROLES } from "@synergifund/shared"
 import {
   NativeDevice,
+  PushSubscription,
   Activity,
   AgentThread,
   Bill,
@@ -932,6 +933,8 @@ workspaceRouter.post(
     user.sessionVersion = (user.sessionVersion || 0) + 1
     await user.save()
     await NativeDevice.deleteMany({ userId: user._id })
+    // And browsers: a web notification carries the message text.
+    await PushSubscription.deleteMany({ userId: user._id })
     // Their open chat connections end too (they could otherwise keep reading channels on a lost phone).
     disconnectChat([user._id])
     // The email doesn't carry the password (the admin shares it); it has a link to choose their own instead.

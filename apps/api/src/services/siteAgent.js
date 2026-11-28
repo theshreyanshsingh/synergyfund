@@ -28,6 +28,8 @@ const IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "image/gif
 const HUMAN_HOLD_MS = 7 * 24 * 3600 * 1000
 const DRAW_ALERT_GAP_MS = 5 * 24 * 3600 * 1000
 const DAY_MS = 24 * 3600 * 1000
+// The note on how to agree to the AI notice goes to each person at most this often in a house's chat.
+const CONSENT_NOTICE_EVERY_MS = 12 * 3600 * 1000
 
 let cached = { at: 0, settings: null }
 const timers = new Map()
@@ -129,19 +131,24 @@ async function onMessage({ channel, property, message, author }) {
   const mentioned = (message.mentionIds || []).some((id) => String(id) === settings.userId)
   const named = new RegExp(`\\b${firstName(settings.name).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(message.text || "")
   const previous = await ChatMessage.findOne({ channelId: channel._id, _id: { $ne: message._id }, deletedAt: null, parentId: null }).sort({ createdAt: -1 }).select("userId createdAt mentionIds")
-  const answering = previous && String(previous.userId) === settings.userId && Date.now() - previous.createdAt.getTime() < 2 * DAY_MS && (previous.mentionIds || []).some((id) => String(id) === String(author._id))
-  schedule(String(property._id), { reply: mentioned || named || answering })
+  // Answering the teammate counts only for people who agreed to the AI notice: for anyone else the teammate's last
+  // message was the note on how to agree, and answering it is not a question to send on.
+  const answering = Boolean(author.aiConsentAt) && previous && String(previous.userId) === settings.userId && Date.now() - previous.createdAt.getTime() < 2 * DAY_MS && (previous.mentionIds || []).some((id) => String(id) === String(author._id))
+  const asked = mentioned || named || answering
+  schedule(String(property._id), { reply: asked, askers: asked ? [String(author._id)] : [] })
 }
 
-function schedule(propertyId, { reply = false } = {}) {
+// `askers`: who asked the teammate something in the messages waiting to be read, so the reply (or the note on how to
+// agree to the AI notice) goes to them and not to whoever wrote last.
+function schedule(propertyId, { reply = false, askers = [] } = {}) {
   const now = Date.now()
   const waiting = timers.get(propertyId)
   if (waiting) clearTimeout(waiting.timer)
-  const entry = { firstAt: waiting?.firstAt || now, reply: Boolean(waiting?.reply || reply), timer: null }
+  const entry = { firstAt: waiting?.firstAt || now, reply: Boolean(waiting?.reply || reply), askers: [...new Set([...(waiting?.askers || []), ...askers])], timer: null }
   const wait = Math.max(0, Math.min(entry.reply ? REPLY_QUIET_MS : REVIEW_QUIET_MS, entry.firstAt + REVIEW_MAX_WAIT_MS - now))
   entry.timer = setTimeout(() => {
     timers.delete(propertyId)
-    reviewProperty(propertyId, { reply: entry.reply }).catch((error) => console.error("AI teammate: review failed", error))
+    reviewProperty(propertyId, { reply: entry.reply, askers: entry.askers }).catch((error) => console.error("AI teammate: review failed", error))
   }, wait)
   timers.set(propertyId, entry)
 }
@@ -216,9 +223,9 @@ The message:
 }
 
 // Reads the latest chat and photos for one house and updates its line items, raises a draw, and replies.
-export async function reviewProperty(propertyId, { reply = false, force = false } = {}) {
+export async function reviewProperty(propertyId, { reply = false, force = false, askers = [] } = {}) {
   if (running.has(propertyId)) {
-    schedule(propertyId, { reply })
+    schedule(propertyId, { reply, askers })
     return { skipped: "busy" }
   }
   running.add(propertyId)
@@ -237,7 +244,10 @@ export async function reviewProperty(propertyId, { reply = false, force = false 
     const since = watch.lastReviewedAt || new Date(0)
     const latest = (await ChatMessage.find({ channelId: channel?._id, deletedAt: null }).sort({ createdAt: -1 }).limit(40)).reverse()
     const recentSets = await PhotoSet.find({ propertyId: property._id, createdAt: { $gt: since } }).sort({ createdAt: -1 }).limit(3)
-    const authorIds = [...new Set([...latest.map((message) => String(message.userId || "")), ...recentSets.map((set) => String(set.uploadedBy || ""))].filter(Boolean))]
+    // Who asked: as onMessage saw it, else (a reply asked for without names) whoever wrote last.
+    const lastWriter = reply && !askers.length ? [...latest].reverse().find((item) => item.userId && String(item.userId) !== String(bot._id) && item.kind !== "call") : null
+    const askerIds = askers.length ? askers.map(String) : lastWriter ? [String(lastWriter.userId)] : []
+    const authorIds = [...new Set([...latest.map((message) => String(message.userId || "")), ...recentSets.map((set) => String(set.uploadedBy || "")), ...askerIds].filter(Boolean))]
     const authors = new Map((await User.find({ _id: { $in: authorIds } }).select("name role bot aiConsentAt")).map((user) => [String(user._id), user]))
     // Only what people who agreed to the AI notice wrote or shared goes to the AI model (Apple's rule on sharing with a
     // third-party AI); their messages and photos are left out until they agree. (Messages with no author, like a call
@@ -250,14 +260,18 @@ export async function reviewProperty(propertyId, { reply = false, force = false 
     const recent = latest.filter((message) => agreed(message.userId))
     const fresh = recent.filter((message) => message.createdAt > since && String(message.userId) !== String(bot._id))
     const photoSets = recentSets.filter((set) => agreed(set.uploadedBy))
-    // Asked something by someone who hasn't agreed: say how to agree, without sending their message anywhere.
-    const askedBy = reply ? [...latest].reverse().find((item) => String(item.userId || "") !== String(bot._id) && item.kind !== "call") : null
-    if (askedBy?.userId && !agreed(askedBy.userId)) {
-      const posted = channel ? await postChatMessage({ channel, property, author: bot, text: `<@${askedBy.userId}> I can't read your messages yet: SynergiFund sends them to its AI only once you agree. Tap Agree in the note above this chat, then ask me again.` }) : null
-      await SiteWatch.updateOne({ propertyId: property._id }, { $set: { lastReviewedAt: askedBy.createdAt, ...(posted ? { lastReplyAt: new Date() } : {}) } }, { upsert: true })
-      return { skipped: "not agreed", message: posted ? posted.text : "" }
+    // Asked something by someone who hasn't agreed: say how to agree (once in a while per person, not after every
+    // message), without sending their message anywhere. Anyone who has agreed still gets their answer.
+    const waitingOn = askerIds.filter((id) => !agreed(id))
+    const askedOk = askerIds.filter((id) => agreed(id))
+    let noticed = null
+    const due = waitingOn.filter((id) => !(watch.consentNotices?.get(id) > new Date(Date.now() - CONSENT_NOTICE_EVERY_MS)))
+    if (due.length && channel) {
+      noticed = await postChatMessage({ channel, property, author: bot, text: `${due.map((id) => `<@${id}>`).join(" ")} I can't read your messages yet: SynergiFund sends them to its AI only once you agree. Tap Agree in the note above this chat, then ask me again.` })
+      await SiteWatch.updateOne({ propertyId: property._id }, { $set: { lastReplyAt: new Date(), ...Object.fromEntries(due.map((id) => [`consentNotices.${id}`, new Date()])) } }, { upsert: true })
     }
-    if (!fresh.length && !photoSets.length && !reply && !force) return { skipped: "nothing new" }
+    if (waitingOn.length && !askedOk.length) reply = false
+    if (!fresh.length && !photoSets.length && !reply && !force) return { skipped: waitingOn.length ? "not agreed" : "nothing new", message: noticed ? noticed.text : "" }
 
     const who = (id, fallback) => {
       const person = authors.get(String(id))
@@ -268,7 +282,7 @@ export async function reviewProperty(propertyId, { reply = false, force = false 
       const when = message.createdAt.toLocaleString("en-US", { timeZone: TIMEZONE, month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })
       const files = (message.attachments || []).length ? ` [shared ${message.attachments.map((file) => file.name).join(", ")}]` : ""
       const mark = message.createdAt > since ? " (new)" : ""
-      return `[${when}]${mark} ${who(message.userId, message.userName)}: ${String(message.text || "").replace(/<@([a-f0-9]{24})>/g, (_, id) => `@${authors.get(id)?.name || "someone"}`)}${files}`
+      return `[${when}]${mark} ${who(message.userId, message.userName)}: ${String(message.text || "").replace(/<@([a-f0-9]{24})>/g, (_, id) => `@${(agreed(id) && authors.get(id)?.name) || "someone"}`)}${files}`
     }).join("\n")
     const images = await imagesFrom([
       ...fresh.flatMap((message) => (message.attachments || []).map((file) => file.fileId)),
@@ -302,7 +316,7 @@ export async function reviewProperty(propertyId, { reply = false, force = false 
     if (result.draw?.needed) raised = await raiseDraw({ property: current, watch, settings, bot, reason: String(result.draw.reason || "").slice(0, 600), items: Array.isArray(result.draw.items) ? result.draw.items.map(String).slice(0, 20) : [], draws, openDrawTasks })
     let text = String(result.message || "").trim().slice(0, 1200)
     // A reply mentions the person it answers, so they get a notification and their answer back reaches the teammate.
-    const asker = reply ? [...recent].reverse().find((item) => !item.deletedAt && String(item.userId) !== String(bot._id) && item.kind !== "call") : null
+    const asker = reply ? [...recent].reverse().find((item) => !item.deletedAt && String(item.userId) !== String(bot._id) && item.kind !== "call" && (!askedOk.length || askedOk.includes(String(item.userId)))) : null
     if (text && asker && !/<@[a-f\d]{24}>/i.test(text)) {
       // "@Roman, the tile is done" would read "@Roman @Roman, …" once the mention is added.
       // Only "@Name" or "Name," at the start, so a reply like "Will do" from someone named Will keeps its words.
@@ -424,7 +438,7 @@ export async function followUpSweep({ force = false, propertyId = "" } = {}) {
   const sent = []
   for (const property of properties) {
     if (sent.length >= 10) break
-    const contractors = await User.find({ _id: { $in: property.assignedUserIds || [] }, role: "contractor", bot: { $ne: true } }).select("name")
+    const contractors = await User.find({ _id: { $in: property.assignedUserIds || [] }, role: "contractor", bot: { $ne: true } }).select("name aiConsentAt")
     if (!contractors.length) continue
     const channel = await propertyChannel(property._id)
     if (!channel) continue
@@ -469,7 +483,7 @@ async function checkInText({ settings, property, contractors, watch, days }) {
     timeoutMs: 60000,
     messages: [
       { role: "system", content: `You are ${settings.name}, project coordinator on the SynergiFund team, checking in with a contractor in a house's chat. Write one short, friendly, natural message (one or two sentences) like a coordinator texting the crew: ask how it's going and for a few photos. Mention a specific line item when you can. No greeting with their name (it is added for you), no sign-off, no emoji overload, no money. Vary your wording. You are an AI assistant; never claim to be a person. Return only the message.` },
-      { role: "user", content: JSON.stringify({ house: property.address, contractors: contractors.map((person) => firstName(person.name)), daysSinceLastUpdate: days, inProgress: active, upNext: next, yourNotes: watch.memory || "", checkInsWithoutReply: watch.followUpsUnanswered || 0 }) },
+      { role: "user", content: JSON.stringify({ house: property.address, contractors: contractors.map((person) => (person.aiConsentAt ? firstName(person.name) : "a contractor")), daysSinceLastUpdate: days, inProgress: active, upNext: next, yourNotes: watch.memory || "", checkInsWithoutReply: watch.followUpsUnanswered || 0 }) },
     ],
   })
   return String(answer.content || "").trim().replace(/^["“]|["”]$/g, "").slice(0, 600)

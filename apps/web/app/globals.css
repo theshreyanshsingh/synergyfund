@@ -660,6 +660,16 @@ dd.is-empty, .is-empty-text { color: var(--faint); font-weight: 400; }
 /* The three cards in a row (Financing, Upcoming, Draws) space their lines the same way. */
 .workspace .property-heads .panel.property-card { display: block; }
 .property-card h2 { margin: 0 0 12px; }
+/* A contractor's house page: how to get in, first thing under the address. */
+.site-access { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 16px; background: var(--white); }
+.site-access-icon { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 10px; background: var(--good-bg); color: var(--good); }
+.site-access-copy { flex: 1; min-width: 0; }
+.site-access-label { display: block; margin-bottom: 2px; color: var(--muted); font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
+.site-access-copy p { margin: 0; font-size: 16px; font-weight: 600; white-space: pre-line; overflow-wrap: anywhere; }
+.site-access.is-empty .site-access-icon { background: var(--neutral-bg); color: var(--muted); }
+.site-access.is-empty .site-access-copy p { color: var(--muted); font-size: 14px; font-weight: 500; }
+.site-access-button { display: inline-flex; flex: none; align-items: center; gap: 6px; min-height: 36px; }
+@media (pointer: coarse) { .site-access-button { min-height: 44px; } }
 .property-follow { margin-top: 18px; }
 .property-facts { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 18px; margin: 0; }
 .property-facts .wide { grid-column: 1 / -1; }
@@ -678,6 +688,8 @@ dd.is-empty, .is-empty-text { color: var(--faint); font-weight: 400; }
 .property-photo figcaption { color: var(--muted); font-size: 12px; }
 /* Staff only: a photo taken far from the house, or with no location, says so on its tile. */
 .property-photo > a { position: relative; display: block; }
+.photo-unshown { display: grid !important; place-content: center; justify-items: center; gap: 4px; height: 120px; padding: 8px; border: 1px dashed var(--line); border-radius: 10px; background: var(--bg); color: var(--muted); font-size: 12px; text-align: center; }
+.photo-unshown b { color: var(--accent); font-weight: 600; }
 .photo-flag { position: absolute; left: 6px; bottom: 6px; max-width: calc(100% - 12px); padding: 2px 7px; overflow: hidden; border-radius: 999px; background: rgba(17, 24, 39, .72); color: #fff; font-size: 11.5px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .photo-flag.is-far { background: #b42318; }
 .property-scope li:first-child, .property-draws li:first-child { border-top: 0; }
@@ -2124,6 +2136,15 @@ a.agent-action { text-decoration: none; }
 /* What deleting a house takes with it. */
 .delete-list { margin: 4px 0 8px; padding-left: 20px; }
 .delete-list li { margin: 2px 0; }
+
+/* A house's Billing room: under its house in the list once the house is open, and a Chat / Billing switch in the
+   room. */
+.chat-nav-row.is-sub { padding-left: 30px; min-height: 28px; font-size: 13px; }
+.chat-room-tabs { display: flex; gap: 6px; padding: 8px 16px; border-bottom: 1px solid var(--line); }
+.chat-room-tabs button { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 4px 12px; border: 1px solid var(--line); border-radius: 999px; background: transparent; color: var(--muted); font-size: 13px; font-weight: 600; }
+.chat-room-tabs button.is-on { background: var(--text); border-color: var(--text); color: var(--white); }
+.chat-room-tabs .chat-nav-dot { margin-left: 2px; }
+@media (pointer: coarse) { .chat-nav-row.is-sub { min-height: 44px; } }
 
 /* Reported messages (admins). */
 .report-list { display: grid; gap: 12px; max-width: 760px; }
@@ -4982,7 +5003,7 @@ a.task-file-chip:hover { border-color: var(--accent); color: var(--accent); }
   .cost-line-file, .table-link, .report-doc, .agent-doc-name, .agent-download, .agent-spend-day, .call-round, .call-control, .call-pill, .call-icon-button, .call-mini-icon, .calls-fab, .calls-item, .calls-icon-button, .calls-text-button, .calls-chips button, .calls-pick-row,
   .call-info-back, .call-info-tiles button, .call-info-person-row, .agent-round, .agent-go, .agent-action, .agent-chip, .agent-pill-button, .agent-talk-bars, .agent-talk-end,
   .agent-suggest button, .agent-attach-tiles button, .agent-sheet-row, .agent-bottom-scrim, .agent-prompts button, .photo-viewer-button, .photo-viewer-step, .camera-shutter, .skip-link,
-  .refi-banner, .multi-option, [role="menuitem"], [role="option"], [role="switch"], [role="menu"] *, [role="listbox"] *, .pop > *,
+  .refi-banner, .multi-option, .chat-room-tabs button, [role="menuitem"], [role="option"], [role="switch"], [role="menu"] *, [role="listbox"] *, .pop > *,
   .date-picker-grid *, .paycal-mini-grid *, .task-pick-list *, p button
 ) {
   padding: var(--control-y) var(--control-x) !important;
@@ -5057,6 +5078,7 @@ a.task-file-chip:hover { border-color: var(--accent); color: var(--accent); }
   .chat-actions > button { width: 40px; height: 40px; }
   /* Above the message rather than over its words, which a phone's larger buttons would cover. */
   .chat-actions { top: auto; bottom: calc(100% - 4px); }
+  .chat-room-tabs button { min-height: 40px; padding: 6px 16px; }
   .photo-pick { min-height: 44px; }
   .password-input button { height: 40px; }
   /* Pills that keep their look, with a larger invisible place to tap. */

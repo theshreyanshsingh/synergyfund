@@ -10,7 +10,7 @@ import { pipeline } from "node:stream/promises"
 import { fileURLToPath } from "node:url"
 import mongoose from "mongoose"
 import { CopyObjectCommand, DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, ListObjectsV2Command, PutObjectCommand } from "@aws-sdk/client-s3"
-import { BackupFileCopy, BackupSetting, DocumentFile } from "../models/index.js"
+import { BackupFileCopy, BackupSetting, DocumentFile, PasswordLink, ScheduledRun, SignedOutSession } from "../models/index.js"
 import { fileContext, resealObject, storageClient as s3Client, storageConfig, uploadsPath } from "./files.js"
 import { currentKeyId, encryptionOn } from "../lib/crypto.js"
 import { teamHour, teamTimezone, teamToday } from "../lib/dates.js"
@@ -45,9 +45,11 @@ let retryAfter = 0
 
 export { KEEP_CHOICES }
 
-// The backup bookkeeping collections are never in a backup and never replaced by a restore.
+// The backup bookkeeping collections are never in a backup and never replaced by a restore. Nor are the records of
+// what has already happened since: sessions signed out (a restore must not sign them back in), password links (a used
+// one must stay used) and the jobs already run today (the morning reminders aren't sent twice).
 function ownCollections() {
-  return new Set([BackupSetting.collection.collectionName, BackupFileCopy.collection.collectionName])
+  return new Set([BackupSetting, BackupFileCopy, SignedOutSession, PasswordLink, ScheduledRun].map((model) => model.collection.collectionName))
 }
 
 function usableName(name) {

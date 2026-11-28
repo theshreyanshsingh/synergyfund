@@ -112,6 +112,7 @@ export async function requireAuth(req, res, next) {
       return
     }
     req.user = user
+    req.sessionId = payload.sid ? String(payload.sid) : ""
     req.permissions = permissionsFor(publicUser(user))
     next()
   } catch {

@@ -18,8 +18,10 @@ function escapeHtml(value) {
   return String(value || "").replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char]))
 }
 
+// A path in the app, or a full address already made (a password link: see linkOrigin in appUrl.js).
 function appLink(href) {
   if (!href) return ""
+  if (/^https?:\/\//i.test(href)) return href
   return `${appOrigin()}${href.startsWith("/") ? href : `/${href}`}`
 }
 

@@ -109,7 +109,10 @@ test("two taps at once add one task; Cancel drops a card", async () => {
 })
 
 test("unclear names, unknown houses and bad dates come back to the model to sort out", async () => {
-  const twoMels = await propose(people.ann, { title: "Walk the house", assignee: "Mel" })
+  // A whole name wins over part of one: "Mel" is Mel Jones, not Melody Park.
+  const mel = await propose(people.ann, { title: "Check the gutters", assignee: "Mel" })
+  assert.equal(mel.result.task?.assigneeName, "Mel Jones")
+  const twoMels = await propose(people.ann, { title: "Walk the house", assignee: "Me" })
   assert.equal(twoMels.result.success, false)
   assert.match(twoMels.result.error, /matches 2 people/)
   const nobody = await propose(people.ann, { title: "Walk the house", assignee: "Zed" })

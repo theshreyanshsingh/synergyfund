@@ -11,7 +11,7 @@ import { api } from "../../lib/api"
 import { emitChat, setActiveChat, useChatEvents, useChatStatus } from "../../lib/chatSocket"
 import { Avatar, ChatComposer } from "./ChatComposer"
 import { ChatMessages, ChatSafety, ReportDialog } from "./ChatMessages"
-import { channelTitle, clock, dayLabel, nameOf, plain, sameDay } from "./chatFormat"
+import { channelTitle, clock, dayLabel, houseRoom, nameOf, plain, sameDay } from "./chatFormat"
 import { shortWhen } from "../../lib/format"
 import { CallButtons } from "../calls/CallButtons"
 
@@ -127,6 +127,8 @@ export function ChatApp({ mode = "channels" }) {
   const found = channels.find((channel) => channel.id === activeId) || null
   const active = found && inMode(found) ? found : null
   const shownId = active ? activeId : ""
+  // The other room of the same house: its Billing from its chat room, and back.
+  const sibling = active && houseRoom(active) ? channels.find((channel) => channel.propertyId === active.propertyId && houseRoom(channel) && channel.kind !== active.kind) || null : null
 
   // Lets the server skip the notification only on this device, and only for the chat open here.
   useEffect(() => {
@@ -214,7 +216,8 @@ export function ChatApp({ mode = "channels" }) {
     if (!boot || activeId || narrow) return
     const first = direct
       ? channels.filter((channel) => channel.kind === "direct").sort((a, b) => new Date(b.lastMessageAt || b.createdAt || 0) - new Date(a.lastMessageAt || a.createdAt || 0))[0]
-      : channels.find((channel) => channel.kind === "general") || channels.find((channel) => channel.kind !== "direct")
+      // (A house's chat before its Billing room: a contractor has no #general, and the server's list isn't in order.)
+      : channels.find((channel) => channel.kind === "general") || channels.find((channel) => channel.kind === "channel" || channel.kind === "property") || channels.find((channel) => channel.kind !== "direct")
     if (first) open(first.id, { replace: true })
   }, [boot, activeId, channels, narrow, open, direct])
 
@@ -310,7 +313,7 @@ export function ChatApp({ mode = "channels" }) {
   function alertDesktop(message, channel) {
     if (typeof Notification === "undefined" || Notification.permission !== "granted" || visibleRef.current) return
     const author = message.userName || "Someone"
-    const where = channel?.kind === "direct" ? "Direct message" : channel?.kind === "property" ? channel.name : `#${channel?.name || "chat"}`
+    const where = channel?.kind === "direct" ? "Direct message" : houseRoom(channel) ? channel.name : `#${channel?.name || "chat"}`
     try {
       const title = channel?.kind === "direct" ? author : `${author} · ${where}`
     // Same tag as the push notification for this conversation, so one replaces the other instead of doubling up.
@@ -558,6 +561,8 @@ export function ChatApp({ mode = "channels" }) {
             draft={draftFor(active.id)}
             onDraft={(value) => saveDraft(active.id, value)}
             teammateOn={Boolean(boot.teammateOn)}
+            sibling={sibling}
+            onOpenSibling={() => sibling && open(sibling.id, { replace: true })}
           />
         ) : (
           <div className="chat-empty-main">
@@ -649,7 +654,18 @@ function ChatNav({ mode, error, onDismissError, channels, people, peopleList, me
   }, [])
 
   const rooms = sortChannels(channels.filter((channel) => channel.kind === "general" || channel.kind === "channel")).filter(matches)
-  const properties = channels.filter((channel) => channel.kind === "property").filter(matches).sort((a, b) => (b.mentions || 0) - (a.mentions || 0) || (b.unread ? 1 : 0) - (a.unread ? 1 : 0) || a.name.localeCompare(b.name, undefined, { numeric: true }))
+  // Each house's Billing room is listed only under its house, once that house's room (or its Billing) is open; until
+  // then its unread messages show on the house's row.
+  const billingFor = new Map(channels.filter((channel) => channel.kind === "billing").map((channel) => [channel.propertyId, channel]))
+  const withBilling = (channel) => {
+    const billing = billingFor.get(channel.propertyId)
+    // Once Billing shows under the house, its unread is on its own row, not counted twice.
+    const shown = billing && (activeId === channel.id || activeId === billing.id)
+    if (!billing || shown) return channel
+    const latest = [channel.lastMessageAt, billing.lastMessageAt].filter(Boolean).sort((a, b) => new Date(b) - new Date(a))[0]
+    return { ...channel, unread: (channel.unread || 0) + (billing.unread || 0), mentions: (channel.mentions || 0) + (billing.mentions || 0), ...(latest ? { lastMessageAt: latest } : {}) }
+  }
+  const properties = channels.filter((channel) => channel.kind === "property").map(withBilling).filter(matches).sort((a, b) => (b.mentions || 0) - (a.mentions || 0) || (b.unread ? 1 : 0) - (a.unread ? 1 : 0) || a.name.localeCompare(b.name, undefined, { numeric: true }))
   const directs = channels.filter((channel) => channel.kind === "direct").filter(matches).sort((a, b) => new Date(b.lastMessageAt || b.createdAt || 0) - new Date(a.lastMessageAt || a.createdAt || 0))
   const talkedTo = new Set(directs.flatMap((channel) => channel.memberIds))
   // On Direct messages everyone you have not talked to yet is listed, to start a conversation in one click.
@@ -674,13 +690,13 @@ function ChatNav({ mode, error, onDismissError, channels, people, peopleList, me
     )
   }
 
-  function row(channel, icon) {
+  function row(channel, icon, { label = "", sub = false } = {}) {
     const title = channelTitle(channel, people, me)
     const unread = channel.unread > 0 || channel.mentions > 0
     return (
-      <button key={channel.id} type="button" className={`chat-nav-row${channel.id === activeId ? " is-active" : ""}${unread ? " is-unread" : ""}`} onClick={() => onOpen(channel.id)} title={title}>
+      <button key={channel.id} type="button" className={`chat-nav-row${sub ? " is-sub" : ""}${channel.id === activeId ? " is-active" : ""}${unread ? " is-unread" : ""}`} onClick={() => onOpen(channel.id)} title={title}>
         {icon}
-        <span>{title}</span>
+        <span>{label || title}</span>
         {/* (Phones: when it last had a message, as in a phone's messages list.) */}
         {channel.lastMessageAt && <small className="chat-nav-when">{shortWhen(channel.lastMessageAt)}</small>}
         {channel.mentions > 0 && <em>{channel.mentions}</em>}
@@ -739,7 +755,16 @@ function ChatNav({ mode, error, onDismissError, channels, people, peopleList, me
         }, (
           <button type="button" className="chat-nav-add" aria-label="New message" title="New message" onClick={onDirect}><Icon name="plus" size={14} /></button>
         ))}
-        {!direct && section("properties", "Properties", properties, (channel) => row(channel, <Icon name="building" size={15} />))}
+        {!direct && section("properties", "Properties", properties, (channel) => {
+          const billing = billingFor.get(channel.propertyId)
+          const open = billing && (activeId === channel.id || activeId === billing.id)
+          return (
+            <div key={channel.id} className="chat-nav-house">
+              {row(channel, <Icon name="building" size={15} />)}
+              {open && row(billing, <Icon name="receipt" size={14} />, { label: "Billing", sub: true })}
+            </div>
+          )
+        })}
         {suggestions.length > 0 && (
           <div className="chat-nav-section">
             <div className="chat-nav-heading"><span className="chat-nav-sub">{direct && !query ? "Start a conversation" : "People"}</span></div>
@@ -770,6 +795,7 @@ function ConversationIcon({ channel, people, me, online }) {
     return <Avatar name={nameOf(people, id)} online={online.has(id)} size="sm" />
   }
   if (channel.kind === "property") return <span className="chat-head-icon"><Icon name="building" size={16} /></span>
+  if (channel.kind === "billing") return <span className="chat-head-icon"><Icon name="receipt" size={16} /></span>
   return <span className="chat-head-icon"><Icon name={channel.private ? "lock" : "hash"} size={16} /></span>
 }
 
@@ -780,7 +806,7 @@ function subtitle(channel, members, people, me, online) {
     return `${others.length + 1} people`
   }
   const parts = []
-  if (channel.kind === "property" && channel.city) parts.push(channel.city)
+  if (houseRoom(channel) && channel.city) parts.push(channel.city)
   if (members.length) parts.push(`${members.length} ${members.length === 1 ? "member" : "members"}`)
   if (channel.topic) parts.push(channel.topic)
   return parts.join(" · ")
@@ -789,6 +815,7 @@ function subtitle(channel, members, people, me, online) {
 function placeholderFor(channel, people, me) {
   if (channel.kind === "direct") return `Message ${channelTitle(channel, people, me)}`
   if (channel.kind === "property") return `Message the ${channel.name} team`
+  if (channel.kind === "billing") return `Send an invoice or amount owed for ${channel.address || "this house"}`
   return `Message #${channel.name}`
 }
 
@@ -878,7 +905,7 @@ function TeammateNotice() {
   )
 }
 
-function Conversation({ channel, feed, people, me, isAdmin, online, members, unreadAfter, typingNames, error, onDismissError, onBack, onDetails, onLoadOlder, onSend, onUpload, onReact, onReply, onEdit, onDelete, draft, onDraft, teammateOn = false }) {
+function Conversation({ channel, feed, people, me, isAdmin, online, members, unreadAfter, typingNames, error, onDismissError, onBack, onDetails, onLoadOlder, onSend, onUpload, onReact, onReply, onEdit, onDelete, draft, onDraft, teammateOn = false, sibling = null, onOpenSibling }) {
   const items = feed?.items || []
   const scroll = useStickyScroll(items, channel.id)
   const composer = useRef(null)
@@ -923,8 +950,8 @@ function Conversation({ channel, feed, people, me, isAdmin, online, members, unr
           <p>{subtitle(channel, members, people, me, online)}</p>
         </div>
         <div className="chat-head-actions">
-          <CallButtons channel={channel} />
-          {channel.kind === "property" && channel.propertyId && (
+          {channel.kind !== "billing" && <CallButtons channel={channel} />}
+          {houseRoom(channel) && channel.propertyId && (
             <Link href={`/properties/${channel.propertyId}`} className="import-button chat-head-link">Open property</Link>
           )}
           {channel.kind !== "direct" && (
@@ -938,6 +965,22 @@ function Conversation({ channel, feed, people, me, isAdmin, online, members, unr
           )}
         </div>
       </header>
+      {/* A house's room and its Billing, one tap apart (on a phone the list is out of sight). */}
+      {houseRoom(channel) && sibling && (
+        <nav className="chat-room-tabs" aria-label="This house's conversations">
+          {(channel.kind === "property" ? [channel, sibling] : [sibling, channel]).map((room) => {
+            const current = room.id === channel.id
+            const waiting = !current && (room.unread > 0 || room.mentions > 0)
+            return (
+              <button key={room.id} type="button" className={current ? "is-on" : ""} aria-current={current ? "page" : undefined} onClick={current ? undefined : onOpenSibling}>
+                <Icon name={room.kind === "billing" ? "receipt" : "chat"} size={14} />
+                {room.kind === "billing" ? "Billing" : "Chat"}
+                {waiting && <><i className="chat-nav-dot" aria-hidden="true" /><span className="sr-only">, unread</span></>}
+              </button>
+            )
+          })}
+        </nav>
+      )}
       {error && (
         <div className="chat-inline-error">
           <span>{error}</span>
@@ -991,11 +1034,12 @@ function Intro({ channel, title, people, me }) {
   let text
   if (channel.kind === "general") text = "This is the start of #general, the conversation for the whole team."
   else if (channel.kind === "property") text = `This is the room for ${title}. Only people who can open this property can read it.`
+  else if (channel.kind === "billing") text = `This is where invoices and amounts owed for ${channel.address || "this house"} go: send a message with the amount, and attach the invoice as a PDF or photo. Only people who can open this property can read it.`
   else if (channel.kind === "direct") text = channel.memberIds.length === 1 ? "This is your space. Draft messages, keep notes and links here." : `This is the start of your conversation with ${channelTitle(channel, people, me)}.`
   else text = `This is the start of #${channel.name}.${channel.private ? " It is private: only invited people can see it." : ""}`
   return (
     <div className="chat-intro">
-      <strong>{channel.kind === "direct" ? title : channel.kind === "property" ? title : `#${channel.name}`}</strong>
+      <strong>{channel.kind === "direct" || houseRoom(channel) ? title : `#${channel.name}`}</strong>
       <p>{text}</p>
     </div>
   )
@@ -1010,7 +1054,7 @@ function ThreadPanel({ thread, channel, people, me, isAdmin, online, members, ty
       <header className="chat-panel-head">
         <div>
           <h3>Thread</h3>
-          {channel && <p>{channel.kind === "direct" ? channelTitle(channel, people, me) : channel.kind === "property" ? channel.name : `#${channel.name}`}</p>}
+          {channel && <p>{channel.kind === "direct" ? channelTitle(channel, people, me) : houseRoom(channel) ? channel.name : `#${channel.name}`}</p>}
         </div>
         <button type="button" className="chat-panel-close" aria-label="Close thread" onClick={onClose}><Icon name="close" size={16} /></button>
       </header>
@@ -1106,7 +1150,7 @@ function DetailsPanel({ channel, people, peopleList, me, isAdmin, online, member
       <header className="chat-panel-head">
         <div>
           <h3>Details</h3>
-          <p>{channel.kind === "direct" ? channelTitle(channel, people, me) : channel.kind === "property" ? channel.name : `#${channel.name}`}</p>
+          <p>{channel.kind === "direct" ? channelTitle(channel, people, me) : houseRoom(channel) ? channel.name : `#${channel.name}`}</p>
         </div>
         <button type="button" className="chat-panel-close" aria-label="Close details" onClick={onClose}><Icon name="close" size={16} /></button>
       </header>
@@ -1126,7 +1170,7 @@ function DetailsPanel({ channel, people, peopleList, me, isAdmin, online, member
             ) : <p>{channel.topic || "No topic"}</p>}
           </form>
         )}
-        {channel.kind === "property" && (
+        {houseRoom(channel) && (
           <p className="chat-details-note">Everyone who can open this property is in this room. Give or remove property access on the Members page to change who is here.</p>
         )}
         {channel.kind === "general" && <p className="chat-details-note">Everyone on the team is in #general. Contractors only see their property rooms and direct messages.</p>}
@@ -1331,7 +1375,7 @@ function SearchResults({ search, channels, people, me, onClose, onOpen }) {
             return (
               <button key={message.id} type="button" className="chat-result" onClick={() => onOpen(message)}>
                 <span className="chat-result-where">
-                  {channel ? (channel.kind === "direct" ? channelTitle(channel, people, me) : channel.kind === "property" ? channel.name : `#${channel.name}`) : "Conversation"}
+                  {channel ? (channel.kind === "direct" ? channelTitle(channel, people, me) : houseRoom(channel) ? channel.name : `#${channel.name}`) : "Conversation"}
                   {message.parentId ? " · in a thread" : ""}
                   <small>{sameDay(message.createdAt, new Date()) ? clock(message.createdAt) : `${dayLabel(message.createdAt)}, ${clock(message.createdAt)}`}</small>
                 </span>

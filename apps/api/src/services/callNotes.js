@@ -1,5 +1,5 @@
 import { AGENT_DEFAULTS } from "@synergifund/shared"
-import { AgentSetting, CallNote, ChatChannel, ChatMessage, Property } from "../models/index.js"
+import { AgentSetting, CallNote, ChatChannel, ChatMessage, Property, User } from "../models/index.js"
 import { budgetMessage, budgetState, chat, createMeter, modelKey } from "./agent/llm.js"
 import { audience, presentChannel, presentMessage, propertyFor } from "./chat.js"
 import { emitToUsers } from "./chatHub.js"
@@ -112,15 +112,22 @@ export async function acceptPiece({ user, noteId, audio, durationMs, endedAgoMs 
   return { status: 202 }
 }
 
+// The names of the people on the call who agreed to the AI notice: only those go to the AI model.
+async function agreedNames(note) {
+  const ids = note.participants.map((person) => person.userId).filter(Boolean)
+  const agreed = new Set((await User.find({ _id: { $in: ids }, aiConsentAt: { $ne: null } }).select("_id")).map((user) => String(user._id)))
+  return [...new Set(note.participants.filter((person) => agreed.has(String(person.userId))).map((person) => person.name).filter(Boolean))]
+}
+
 async function wordHints(note) {
   const work = job(note._id)
   if (work.hints !== null && Date.now() - work.hintsAt < HINTS_MS) return work.hints
   const properties = await Property.find().select("address").sort({ updatedAt: -1 }).limit(80).catch(() => [])
   const places = properties.map((property) => property.address).filter(Boolean)
-  const people = note.participants.map((person) => person.name).filter(Boolean)
+  const people = await agreedNames(note)
   work.hints = [
     places.length ? `Property addresses that may come up: ${places.join("; ")}.` : "",
-    people.length ? `People on the call: ${[...new Set(people)].join(", ")}.` : "",
+    people.length ? `People on the call: ${people.join(", ")}.` : "",
   ].filter(Boolean).join("\n")
   work.hintsAt = Date.now()
   return work.hints
@@ -238,7 +245,7 @@ export async function writeNotes(noteId, { started = false } = {}) {
     return
   }
   const model = await notesModel()
-  const names = [...new Set(note.participants.map((person) => person.name).filter(Boolean))]
+  const names = await agreedNames(note)
   const when = note.onAt.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })
   const messages = [
     {

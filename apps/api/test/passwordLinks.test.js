@@ -13,7 +13,7 @@ const { default: cookieParser } = await import("cookie-parser")
 const { default: bcrypt } = await import("bcryptjs")
 const { permissionsFor } = await import("@synergifund/shared")
 const { publicUser } = await import("../src/lib/serialize.js")
-const { MailMessage, PasswordLink, User } = await import("../src/models/index.js")
+const { MailMessage, NativeDevice, PasswordLink, PushSubscription, User } = await import("../src/models/index.js")
 const { authRouter } = await import("../src/routes/auth.js")
 const { workspaceRouter } = await import("../src/routes/workspace.js")
 const { createPasswordLink } = await import("../src/services/passwordLinks.js")
@@ -62,12 +62,21 @@ test("Forgot password answers the same for any email, and makes a link only for 
   assert.equal(known.status, 200)
   assert.equal(unknown.body.message, known.body.message)
   const mel = await User.findOne({ email: "mel@t.test" })
-  const links = await PasswordLink.find({ userId: mel._id })
+  // The email goes out just after the answer (so the answer takes as long either way).
+  let links = []
+  for (let tries = 0; tries < 40 && !links.length; tries += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    links = await PasswordLink.find({ userId: mel._id })
+  }
   assert.equal(links.length, 1)
   assert.equal(links[0].purpose, "reset")
   assert.match(links[0].tokenHash, /^[a-f0-9]{64}$/)
   // The email log keeps the text, never the link's secret.
-  const mail = await MailMessage.findOne({ event: "password.reset" })
+  let mail = null
+  for (let tries = 0; tries < 40 && !mail; tries += 1) {
+    mail = await MailMessage.findOne({ event: "password.reset" })
+    if (!mail) await new Promise((resolve) => setTimeout(resolve, 50))
+  }
   assert.ok(mail)
   assert.doesNotMatch(JSON.stringify(mail.toObject()), /set-password\?token=/)
   assert.equal(await PasswordLink.countDocuments({ userId: (await User.findOne({ email: "ann@t.test" }))._id }), 0)
@@ -153,4 +162,37 @@ test("Forgot password can't be used to flood an inbox", async () => {
   const statuses = []
   for (let i = 0; i < 4; i += 1) statuses.push((await json("POST", "/auth/forgot", { email: "dee@t.test" }, { "CF-Connecting-IP": "192.0.2.77" })).status)
   assert.deepEqual(statuses, [200, 200, 200, 429])
+})
+
+test("Forgot password never cancels an invitation; choosing a password ends the other links and the old notifications", async () => {
+  const sam = await User.create({ name: "Sam", email: "sam@t.test", passwordHash: "x", role: "member" })
+  const invite = await createPasswordLink(sam, "invite")
+  // Anyone can ask for a reset for Sam: the invitation still works.
+  const reset = await createPasswordLink(sam, "reset")
+  assert.equal((await json("GET", `/auth/password-link?token=${invite.token}`)).status, 200)
+  assert.equal((await json("GET", `/auth/password-link?token=${reset.token}`)).status, 200)
+  // An old browser and phone of Sam's get notifications until a password is chosen.
+  await PushSubscription.create({ userId: sam._id, endpoint: "https://push.example/sam", p256dh: "k", auth: "a" })
+  await PushSubscription.create({ userId: sam._id, endpoint: "https://push.example/sam-here", p256dh: "k", auth: "a" })
+  await NativeDevice.create({ userId: sam._id, token: "sam-phone", platform: "android", keyHash: "h" })
+  // Sam chooses it in the browser whose push address ends "sam-here": that one keeps its notifications.
+  const chosen = await json("POST", "/auth/password-link", { token: reset.token, password: "sams-new-password", keepEndpoint: "https://push.example/sam-here" })
+  assert.equal(chosen.status, 200)
+  assert.match(chosen.cookie, /sf_known=/)
+  assert.deepEqual((await PushSubscription.find({ userId: sam._id })).map((item) => item.endpoint), ["https://push.example/sam-here"])
+  assert.equal(await NativeDevice.countDocuments({ userId: sam._id }), 0)
+  assert.equal((await json("GET", `/auth/password-link?token=${invite.token}`)).status, 404)
+})
+
+test("the link in the email is on the live site, whatever address a request claims", async () => {
+  const before = process.env.NODE_ENV
+  process.env.NODE_ENV = "production"
+  try {
+    const { rememberAppOrigin } = await import("../src/services/appUrl.js")
+    rememberAppOrigin("https://old.synergifund.com")
+    const made = await createPasswordLink(ann, "admin")
+    assert.match(made.url, /^https:\/\/admin\.synergifund\.com\/set-password\?token=/)
+  } finally {
+    process.env.NODE_ENV = before
+  }
 })
