@@ -123,7 +123,7 @@ export function TaskPanel({ task, today, can, people, properties, propertiesLoad
           items={[
             { label: copied ? "Link copied" : "Copy task link", onClick: copyLink },
             can.manage && { label: "Duplicate", onClick: () => onDuplicate(task) },
-            can.manage && { label: "Delete", danger: true, divider: true, onClick: () => onDelete(task) },
+            (can.manage || (can.user?.role === "contractor" && task.createdById === can.user?.id && task.assigneeId === can.user?.id)) && { label: "Delete", danger: true, divider: true, onClick: () => onDelete(task) },
           ]}
         />
         <button type="button" className="task-panel-close" onClick={onClose} aria-label="Close"><Icon name="close" size={18} /></button>

@@ -2145,6 +2145,12 @@ a.agent-action { text-decoration: none; }
 .chat-room-tabs button.is-on { background: var(--text); border-color: var(--text); color: var(--white); }
 .chat-room-tabs .chat-nav-dot { margin-left: 2px; }
 @media (pointer: coarse) { .chat-nav-row.is-sub { min-height: 44px; } }
+/* The Photos tab in a house's chat. */
+.chat-scroll.chat-photos { padding: 16px; }
+.chat-photos-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; }
+.chat-photos-head p { margin: 0; color: var(--muted); font-size: 13.5px; }
+.chat-photos-add { display: inline-flex; align-items: center; gap: 6px; }
+.chat-photos .property-photos { margin-top: 12px; }
 
 /* Reported messages (admins). */
 .report-list { display: grid; gap: 12px; max-width: 760px; }

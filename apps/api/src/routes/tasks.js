@@ -315,11 +315,13 @@ function answerCatcher() {
 // Creates a task as POST /tasks does, for `req` (the person, their permissions, and the fields in req.body): checks,
 // saves, emails the assignee and records it. Answers { task, mail }, or { status, error }. The Agent's task cards use it
 // too (routes/agent.js), so a task made there follows the same rules. The caller checks tasks.manage.
-export async function createTask(req) {
+// `own`: a task someone adds for themselves without managing tasks (a contractor's to-do or note): always theirs,
+// whatever assignee was sent.
+export async function createTask(req, { own = false } = {}) {
   const answer = answerCatcher()
   const title = cleanTitle(req.body.title)
   if (!title) return { status: 400, error: "Describe what needs to happen." }
-  const assignee = await readAssignee(req, answer)
+  const assignee = own ? { assignee: req.user, given: true } : await readAssignee(req, answer)
   if (!assignee) return answer.caught
   const place = await readProperty(req, answer)
   if (!place) return answer.caught
@@ -344,7 +346,7 @@ export async function createTask(req) {
   })
   await task.save()
   // A task added for yourself on Home (quiet) needs no notice that you assigned it to yourself.
-  const forSelf = req.body.quiet === true && assignee.assignee && String(assignee.assignee._id) === String(req.user._id)
+  const forSelf = (own || req.body.quiet === true) && assignee.assignee && String(assignee.assignee._id) === String(req.user._id)
   const mail = forSelf ? { status: "Skipped" } : await mailAssignee({ user: req.user, task, assignee: assignee.assignee })
   await recordActivity({
     user: req.user,
@@ -355,11 +357,17 @@ export async function createTask(req) {
   return { task, mail }
 }
 
+// People who manage tasks add any task. A contractor who can edit tasks adds their own: assigned to them, on a house
+// they are on, for their to-dos and notes. (Other people without "create tasks" stay as their admin set them.)
+function addsOwnTasks(req) {
+  return req.user.role === "contractor" && !req.permissions.includes(PERMISSIONS.tasksManage) && req.permissions.includes(PERMISSIONS.tasksEdit)
+}
+
 tasksRouter.post(
   "/",
-  requirePermission(PERMISSIONS.tasksManage),
+  (req, res, next) => (addsOwnTasks(req) ? next() : requirePermission(PERMISSIONS.tasksManage)(req, res, next)),
   asyncHandler(async (req, res) => {
-    const made = await createTask(req)
+    const made = await createTask(req, { own: addsOwnTasks(req) })
     if (made.error) return sendError(res, made.status, made.error)
     const [item] = await presentList(req, [made.task])
     res.status(201).json({ task: item, mail: made.mail })
@@ -551,12 +559,18 @@ async function removeTask(task) {
   await task.deleteOne()
 }
 
+// People who manage tasks delete any they can see; a contractor only a task they added for themselves.
+function ownTask(task, user) {
+  return String(task.createdBy || "") === String(user._id) && String(task.assigneeId || "") === String(user._id)
+}
+
 tasksRouter.delete(
   "/:id",
-  requirePermission(PERMISSIONS.tasksManage),
+  (req, res, next) => (addsOwnTasks(req) ? next() : requirePermission(PERMISSIONS.tasksManage)(req, res, next)),
   asyncHandler(async (req, res) => {
     const task = await visibleTask(req, req.params.id)
     if (!task) return sendError(res, 404, "That task was not found.")
+    if (!req.permissions.includes(PERMISSIONS.tasksManage) && !ownTask(task, req.user)) return sendError(res, 403, "You can delete only tasks you added for yourself.")
     await removeTask(task)
     await recordActivity({ user: req.user, title: "Task deleted", detail: task.title, propertyId: task.propertyId })
     res.json({ ok: true })

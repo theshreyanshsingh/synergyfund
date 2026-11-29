@@ -42,6 +42,8 @@ export function TaskBoard({ propertyId = "" }) {
     assign: Boolean(user && allowed(user, PERMISSIONS.tasksAssign)),
     manage: Boolean(user && allowed(user, PERMISSIONS.tasksManage)),
   }
+  // A contractor adds their own (to-dos and notes; the server makes them theirs).
+  can.add = can.manage || (user?.role === "contractor" && can.edit)
   const viewKey = propertyId ? "property" : "main"
   const list = useApi(propertyId ? `/tasks?propertyId=${propertyId}&view=property` : "/tasks")
   const peopleApi = useApi(can.assign ? "/tasks/assignees" : null)
@@ -276,6 +278,10 @@ export function TaskBoard({ propertyId = "" }) {
   function newTask() {
     const first = groups.find((group) => group.add && group.key !== COMPLETED_KEY)
     if (!first) return
+    // Focused during the tap itself when its box is on the page: an iPhone (and the app on one) opens the keyboard only
+    // for a box focused by the tap, not one focused a moment later.
+    const box = [...document.querySelectorAll(".tasks-add-input[data-group]")].find((input) => input.dataset.group === first.key && input.offsetParent !== null)
+    box?.focus({ preventScroll: true })
     if (view.collapsed.includes(first.key)) setViewPart({ collapsed: view.collapsed.filter((key) => key !== first.key) })
     setFocusAdd(`${first.key}:${Date.now()}`)
   }
@@ -297,7 +303,7 @@ export function TaskBoard({ propertyId = "" }) {
   return (
     <div className={selecting ? "tasks is-selecting" : "tasks"}>
       <div className="tasks-toolbar" role="toolbar" aria-label="Tasks">
-        {can.manage && <button type="button" className="primary tasks-new" onClick={newTask}><Icon name="plus" size={14} /> New task</button>}
+        {can.add && <button type="button" className="primary tasks-new" onClick={newTask}><Icon name="plus" size={14} /> New task</button>}
         <label className="tasks-search">
           <Icon name="search" size={15} />
           <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search" aria-label="Search tasks" />
@@ -335,7 +341,7 @@ export function TaskBoard({ propertyId = "" }) {
             group={group}
             collapsed={view.collapsed.includes(group.key)}
             onFold={() => setViewPart({ collapsed: view.collapsed.includes(group.key) ? view.collapsed.filter((key) => key !== group.key) : [...view.collapsed, group.key] })}
-            canAdd={can.manage && Boolean(group.add) && group.key !== COMPLETED_KEY}
+            canAdd={can.add && Boolean(group.add) && group.key !== COMPLETED_KEY}
             focusAdd={focusAdd.startsWith(`${group.key}:`) ? focusAdd : ""}
             onAdd={(title) => addTask(group, title)}
             selected={selected}
@@ -528,7 +534,7 @@ function TaskGroup({ group, collapsed, onFold, canAdd, focusAdd, onAdd, selected
           {group.items.length ? group.items.map((task) => (
             <TaskCard key={task.id} task={task} selected={selected.includes(task.id)} onSelect={() => onSelect(task.id)} {...rowProps} />
           )) : <p className="tasks-empty" role="listitem">No tasks here</p>}
-          {canAdd && <AddRow focus={focusAdd} onAdd={onAdd} card />}
+          {canAdd && <AddRow group={group.key} focus={focusAdd} onAdd={onAdd} card />}
         </div>
       )}
       {!collapsed && !phone && (
@@ -546,7 +552,7 @@ function TaskGroup({ group, collapsed, onFold, canAdd, focusAdd, onAdd, selected
           {group.items.length ? group.items.map((task) => (
             <TaskRow key={task.id} task={task} selected={selected.includes(task.id)} onSelect={() => onSelect(task.id)} {...rowProps} />
           )) : <div className="tasks-empty" role="row"><span role="cell">No tasks here</span></div>}
-          {canAdd && <AddRow focus={focusAdd} onAdd={onAdd} selecting={selecting} />}
+          {canAdd && <AddRow group={group.key} focus={focusAdd} onAdd={onAdd} selecting={selecting} />}
         </div>
       )}
     </section>
@@ -554,7 +560,7 @@ function TaskGroup({ group, collapsed, onFold, canAdd, focusAdd, onAdd, selected
 }
 
 // `card`: the phone's list, where it is the last card of the group.
-function AddRow({ focus, onAdd, selecting, card = false }) {
+function AddRow({ group, focus, onAdd, selecting, card = false }) {
   const [title, setTitle] = useState("")
   const [busy, setBusy] = useState(false)
   const ref = useRef(null)
@@ -574,7 +580,7 @@ function AddRow({ focus, onAdd, selecting, card = false }) {
       setBusy(false)
     }}>
       {/* Read-only while saving (not disabled), so it keeps focus for the next one. */}
-      <input ref={ref} className="tasks-add-input" value={title} onChange={(event) => setTitle(event.target.value)} placeholder="+ Add task" aria-label="Add a task" maxLength={300} readOnly={busy} enterKeyHint="done" />
+      <input ref={ref} className="tasks-add-input" data-group={group} value={title} onChange={(event) => setTitle(event.target.value)} placeholder="+ Add task" aria-label="Add a task" maxLength={300} readOnly={busy} enterKeyHint="done" />
     </form>
   )
   if (card) return <div className="task-card is-add" role="listitem">{form}</div>

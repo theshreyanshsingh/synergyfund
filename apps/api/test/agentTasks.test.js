@@ -133,3 +133,23 @@ test("the Tasks page still creates tasks the same way", async () => {
   const refused = await fetch(`${base}/tasks`, { method: "POST", headers: { "Content-Type": "application/json", "x-as": "mel" }, body: JSON.stringify({ title: "Not allowed" }) })
   assert.equal(refused.status, 403)
 })
+
+test("a contractor adds their own tasks (to-dos and notes) on their houses, and deletes only those", async () => {
+  await Property.updateOne({ _id: house._id }, { $set: { assignedUserIds: [people.rae._id] } })
+  const elsewhere = await Property.create({ address: "9 Elsewhere Ln" })
+  const post = (as, body) => fetch(`${base}/tasks`, { method: "POST", headers: { "Content-Type": "application/json", "x-as": as }, body: JSON.stringify(body) })
+  // Whoever it names, it is Rae's.
+  const made = await post("rae", { title: "Measure the bathroom", assigneeId: String(people.ann._id), propertyId: String(house._id), notes: "Tile 6x24" })
+  assert.equal(made.status, 201)
+  const task = (await made.json()).task
+  assert.equal(task.assigneeId, String(people.rae._id))
+  assert.equal(task.notes, "Tile 6x24")
+  // Not on a house they aren't on.
+  assert.equal((await post("rae", { title: "Snoop", propertyId: String(elsewhere._id) })).status, 400)
+  // A task the team gave them stays; their own goes.
+  const given = await Task.create({ title: "From the office", assigneeId: people.rae._id, createdBy: people.ann._id })
+  assert.equal((await fetch(`${base}/tasks/${given._id}`, { method: "DELETE", headers: { "x-as": "rae" } })).status, 403)
+  assert.equal((await fetch(`${base}/tasks/${task.id}`, { method: "DELETE", headers: { "x-as": "rae" } })).status, 200)
+  // A member without "create tasks" still can't add one.
+  assert.equal((await post("mel", { title: "Not allowed" })).status, 403)
+})

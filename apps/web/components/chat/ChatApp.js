@@ -14,6 +14,9 @@ import { ChatMessages, ChatSafety, ReportDialog } from "./ChatMessages"
 import { channelTitle, clock, dayLabel, houseRoom, nameOf, plain, sameDay } from "./chatFormat"
 import { shortWhen } from "../../lib/format"
 import { CallButtons } from "../calls/CallButtons"
+import { FiledPhotos } from "../properties/PhotosSection"
+import { useApi } from "../../lib/useApi"
+import { can } from "@synergifund/shared"
 
 const NARROW = "(max-width: 900px)"
 const TYPING_TTL = 5000
@@ -913,6 +916,9 @@ function Conversation({ channel, feed, people, me, isAdmin, online, members, unr
   const title = channelTitle(channel, people, me)
   const memberPeople = members.length ? members : channel.memberIds.map((id) => people.get(id)).filter(Boolean)
   const mentionable = memberPeople.filter((person) => person.id !== me).map((person) => ({ ...person, online: online.has(person.id) }))
+  // A house's rooms: its chat, or its photos (the Photos tab), until another conversation opens.
+  const [view, setView] = useState("chat")
+  useEffect(() => setView("chat"), [channel.id])
 
   useEffect(() => {
     composer.current?.focus()
@@ -965,20 +971,29 @@ function Conversation({ channel, feed, people, me, isAdmin, online, members, unr
           )}
         </div>
       </header>
-      {/* A house's room and its Billing, one tap apart (on a phone the list is out of sight). */}
-      {houseRoom(channel) && sibling && (
-        <nav className="chat-room-tabs" aria-label="This house's conversations">
-          {(channel.kind === "property" ? [channel, sibling] : [sibling, channel]).map((room) => {
-            const current = room.id === channel.id
-            const waiting = !current && (room.unread > 0 || room.mentions > 0)
+      {/* A house's room, its Billing and its photos, one tap apart (on a phone the list is out of sight). */}
+      {houseRoom(channel) && (
+        <nav className="chat-room-tabs" aria-label="This house">
+          {(channel.kind === "property" ? [channel, sibling] : [sibling, channel]).filter(Boolean).map((room) => {
+            const current = view === "chat" && room.id === channel.id
+            const waiting = room.id !== channel.id && (room.unread > 0 || room.mentions > 0)
             return (
-              <button key={room.id} type="button" className={current ? "is-on" : ""} aria-current={current ? "page" : undefined} onClick={current ? undefined : onOpenSibling}>
+              <button key={room.id} type="button" className={current ? "is-on" : ""} aria-current={current ? "page" : undefined} onClick={current ? undefined : () => {
+                setView("chat")
+                if (room.id !== channel.id) onOpenSibling()
+              }}>
                 <Icon name={room.kind === "billing" ? "receipt" : "chat"} size={14} />
                 {room.kind === "billing" ? "Billing" : "Chat"}
                 {waiting && <><i className="chat-nav-dot" aria-hidden="true" /><span className="sr-only">, unread</span></>}
               </button>
             )
           })}
+          {channel.propertyId && (
+            <button type="button" className={view === "photos" ? "is-on" : ""} aria-current={view === "photos" ? "page" : undefined} onClick={() => setView("photos")}>
+              <Icon name="camera" size={14} />
+              Photos
+            </button>
+          )}
         </nav>
       )}
       {error && (
@@ -987,6 +1002,7 @@ function Conversation({ channel, feed, people, me, isAdmin, online, members, unr
           <button type="button" onClick={onDismissError} aria-label="Dismiss"><Icon name="close" size={14} /></button>
         </div>
       )}
+      {view === "photos" && channel.propertyId ? <HousePhotos propertyId={channel.propertyId} /> : (<>
       <div className="chat-scroll" ref={scroll.ref} onScroll={scrolled} onLoadCapture={scroll.stick}>
         {feed?.loadingOlder && <div className="chat-older"><Spinner size="md" label="Loading older messages" /></div>}
         {feed && !feed.more && feed.loaded && <Intro channel={channel} title={title} people={people} me={me} />}
@@ -1025,7 +1041,38 @@ function Conversation({ channel, feed, people, me, isAdmin, online, members, unr
           scroll.toBottom()
         }}
       />
+      </>)}
       {dragging && <div className="chat-drop">Drop files to share them in {channel.kind === "direct" ? "this conversation" : title}</div>}
+    </div>
+  )
+}
+
+// A house's photos in its chat (the Photos tab): the weekly photos filed for it, newest first, each opening full size,
+// and the way to the house's page to take this week's (contractors) or add some (staff).
+function HousePhotos({ propertyId }) {
+  const session = useSession()
+  const user = session?.user
+  const contractor = user?.role === "contractor"
+  const detail = useApi(`/properties/${propertyId}`)
+  const adds = Boolean(user && can(user, "photos.write"))
+  return (
+    <div className="chat-scroll chat-photos">
+      <div className="chat-photos-head">
+        <p>{contractor ? "This house's weekly photos. Take this week's on the house's page." : "Photos filed for this house, newest first."}</p>
+        {adds && (
+          <Link href={contractor ? `/properties/${propertyId}` : `/properties/${propertyId}?tab=photos`} className="import-button chat-photos-add">
+            <Icon name="camera" size={14} />
+            {contractor ? "Take photos" : "Add photos"}
+          </Link>
+        )}
+      </div>
+      {detail.loading && !detail.data ? (
+        <PageSpinner label="Loading photos" />
+      ) : detail.error ? (
+        <p className="chat-feed-error">{detail.error}</p>
+      ) : (
+        <FiledPhotos photos={detail.data?.photos || []} house={detail.data?.property || null} />
+      )}
     </div>
   )
 }
