@@ -43,7 +43,7 @@ function linkRequest(url) {
     var target = new URL(${JSON.stringify(url)}, location.href);
     fetch("/api/documents/download-link", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path: target.pathname.replace(/^\\/api/, "") + target.search }) })
       .then(function (response) { return response.json(); })
-      .then(function (data) { if (data.path) window.ReactNativeWebView.postMessage(JSON.stringify({ type: "download", url: location.origin + "/api" + data.path, name: "" })); });
+      .then(function (data) { if (data.path) window.ReactNativeWebView.postMessage(JSON.stringify({ type: "download", url: location.origin + "/api" + data.path, name: "", userAgent: navigator.userAgent })); });
   })(); true;`
 }
 
@@ -242,7 +242,7 @@ function Shell() {
       const name = data.name || ""
       setDownload({ name, progress: null, error: "" })
       try {
-        await downloadAndShare(data.url, name, (progress) => setDownload((current) => (current && !current.error ? { ...current, progress } : current)))
+        await downloadAndShare(data.url, name, (progress) => setDownload((current) => (current && !current.error ? { ...current, progress } : current)), { userAgent: data.userAgent || "" })
         setDownload(null)
       } catch (error) {
         setDownload({ name, progress: null, error: error?.message || "The file could not be downloaded." })

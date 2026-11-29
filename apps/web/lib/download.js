@@ -124,7 +124,8 @@ async function saveInNativeApp(url, name) {
     })
     const data = await response.json().catch(() => ({}))
     if (!response.ok || !data.path) throw new Error(data.error || "The file could not be downloaded.")
-    window.ReactNativeWebView?.postMessage(JSON.stringify({ type: "download", url: new URL(`/api${data.path}`, location.origin).href, name }))
+    // (With this page's user agent, so the app's download goes out as this page does: see mobile/src/downloads.js.)
+    window.ReactNativeWebView?.postMessage(JSON.stringify({ type: "download", url: new URL(`/api${data.path}`, location.origin).href, name, userAgent: navigator.userAgent }))
     set(null)
   } catch (error) {
     set({ name, status: "error", progress: null, url, message: error.message })
@@ -134,7 +135,11 @@ async function saveInNativeApp(url, name) {
 // Downloads a file the way that works here. Returns false when the normal browser download should go ahead.
 export function saveFile(url, { name = "", size = 0 } = {}) {
   if (typeof window !== "undefined" && window.SynergiFundNative && window.ReactNativeWebView) {
-    saveInNativeApp(url, name)
+    // The page fetches it and opens the share sheet itself where it can: it already gets the file the way the photo on
+    // screen did, while the app's own downloader is a separate request that can be refused on its way (an HTTP 403 on
+    // some phones). The app downloads it only where the page can't share files, or the file is too large to load here.
+    if (canShareFiles() && !(size > MAX_IN_PAGE)) load(url, name, size)
+    else saveInNativeApp(url, name)
     return true
   }
   if (!inInstalledIosApp()) return false
