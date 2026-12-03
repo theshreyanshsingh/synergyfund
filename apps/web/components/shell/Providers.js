@@ -3,7 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react"
 import { usePathname, useRouter } from "next/navigation"
 import { homeFor } from "@synergifund/shared"
-import { api, SIGNED_OUT } from "../../lib/api"
+import { api, readSession, SIGNED_OUT } from "../../lib/api"
 import { disablePush } from "../../lib/pwa"
 
 const SessionContext = createContext(null)
@@ -33,33 +33,53 @@ export function Providers({ children }) {
     if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {})
   }, [])
 
+  // Who is signed in. A failed check while the app is coming back from a call is not "signed out": that first
+  // request often has no cookie yet, and a network blip is not a logged-out session either. Sign-in shows only
+  // when the server says the session is over.
   useEffect(() => {
-    api("/auth/me")
-      .then((data) => setUser(data.user))
-      .catch(() => setUser(null))
-      .finally(() => setReady(true))
-  }, [])
-
-  // A request answered "sign in" means the session is over: go to sign-in, keeping the page to come back to.
-  useEffect(() => {
-    const ended = () => setUser(null)
-    window.addEventListener(SIGNED_OUT, ended)
-    return () => window.removeEventListener(SIGNED_OUT, ended)
-  }, [])
-
-  // Coming back to the app re-reads who is signed in, so access an admin changed (or a removed account) shows
-  // without a reload. At most once a minute.
-  useEffect(() => {
-    let checked = Date.now()
-    function refresh() {
-      if (document.visibilityState !== "visible" || Date.now() - checked < 60000) return
+    let gone = false
+    let decided = false
+    let timer = null
+    let checked = 0
+    async function settle(force) {
+      // A person already on screen is re-read at most once a minute (an admin may have changed their access).
+      if (!force && decided && Date.now() - checked < 60000) return
       checked = Date.now()
-      api("/auth/me")
-        .then((data) => setUser((current) => (current && JSON.stringify(current) === JSON.stringify(data.user) ? current : data.user)))
-        .catch((err) => { if (err.status === 401) setUser(null) })
+      const result = await readSession()
+      // Logging out sets `leaving` before this returns. A check that started earlier must not sign them back in.
+      if (gone || leaving.current) return
+      if (result.offline) {
+        // No answer yet: try again. Someone already signed in stays signed in through a blip.
+        if (!decided) {
+          clearTimeout(timer)
+          timer = setTimeout(() => settle(true), 2000)
+        }
+        return
+      }
+      decided = true
+      setReady(true)
+      setUser((current) => (result.user && current && JSON.stringify(current) === JSON.stringify(result.user) ? current : result.user))
     }
-    document.addEventListener("visibilitychange", refresh)
-    return () => document.removeEventListener("visibilitychange", refresh)
+    function ended() {
+      if (gone) return
+      decided = true
+      setUser(null)
+      setReady(true)
+    }
+    function onVisible() {
+      if (document.visibilityState === "visible") settle(false)
+    }
+    settle(true)
+    window.addEventListener(SIGNED_OUT, ended)
+    document.addEventListener("visibilitychange", onVisible)
+    window.addEventListener("online", onVisible)
+    return () => {
+      gone = true
+      clearTimeout(timer)
+      window.removeEventListener(SIGNED_OUT, ended)
+      document.removeEventListener("visibilitychange", onVisible)
+      window.removeEventListener("online", onVisible)
+    }
   }, [])
 
   useEffect(() => {
@@ -78,6 +98,8 @@ export function Providers({ children }) {
 
   // Logging out forgets the signed-in person here too, so the sign-in page does not send them straight back in.
   const signOut = useCallback(async () => {
+    // Set before the requests, so a session check already in flight cannot put this person back after they leave.
+    leaving.current = true
     // This device's notifications belong to the person signing out: stop them before the session ends, so whoever
     // signs in next does not get their messages and calls (they can turn notifications on for themselves).
     if ("serviceWorker" in navigator) {
@@ -88,7 +110,6 @@ export function Providers({ children }) {
     if (phoneToken) await api("/push/native", { method: "DELETE", body: { token: phoneToken } }).catch(() => {})
     if (window.ReactNativeWebView) window.ReactNativeWebView.postMessage(JSON.stringify({ type: "signed-out" }))
     await api("/auth/logout", { method: "POST" }).catch(() => {})
-    leaving.current = true
     setUser(null)
     router.replace("/login")
   }, [router])

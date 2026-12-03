@@ -114,10 +114,27 @@ function Shell() {
     }
   }, [go])
 
+  // iOS closes the page during a phone call. Reloading it while the app is still in the background makes the
+  // first session check go out with no cookie, and the site treats that as signed out. Wait until the app is on
+  // screen, then open the page again.
+  const reloadWhenShown = useRef(false)
+  const reloadPage = useCallback(() => {
+    if (pageHidden(AppState.currentState)) {
+      reloadWhenShown.current = true
+      return
+    }
+    reloadWhenShown.current = false
+    web.current?.reload()
+  }, [])
+
   // Background and back: the page counts as away while the app is in the background.
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (next) => {
       web.current?.injectJavaScript(visibilityScript(pageHidden(next)))
+      if (!pageHidden(next) && reloadWhenShown.current) {
+        reloadWhenShown.current = false
+        web.current?.reload()
+      }
     })
     return () => subscription.remove()
   }, [])
@@ -287,9 +304,9 @@ function Shell() {
               SplashScreen.hide()
               setFailed(event.nativeEvent.description || "SynergiFund could not be reached.")
             }}
-            // iOS can close a page that sits in the background for a long time; open it again when that happens.
-            onContentProcessDidTerminate={() => web.current?.reload()}
-            onRenderProcessGone={() => web.current?.reload()}
+            // iOS can close a page that sits in the background (a phone call does this); open it again on screen.
+            onContentProcessDidTerminate={reloadPage}
+            onRenderProcessGone={reloadPage}
             sharedCookiesEnabled
             thirdPartyCookiesEnabled
             domStorageEnabled

@@ -13,6 +13,12 @@ export function signSession(user) {
   return jwt.sign({ sub: String(id), sv: Number(user?.sessionVersion) || 0, sid: randomUUID() }, process.env.JWT_SECRET, { expiresIn: "7d" })
 }
 
+// The same session, with a fresh week. Opening the app keeps a person signed in; a session nobody uses still ends
+// after a week. A new id would drop this device's other tabs.
+export function continueSession(user, sid) {
+  return jwt.sign({ sub: String(user._id), sv: Number(user.sessionVersion) || 0, sid: String(sid) }, process.env.JWT_SECRET, { expiresIn: "7d" })
+}
+
 // The sign-in cookie is sent only over https on the live site (NODE_ENV=production, set by ecosystem.config.cjs), and
 // over plain http in local development. COOKIE_SECURE=true or false overrides that.
 export function secureCookies() {
@@ -113,6 +119,7 @@ export async function requireAuth(req, res, next) {
     }
     req.user = user
     req.sessionId = payload.sid ? String(payload.sid) : ""
+    req.sessionExpiresAt = Number(payload.exp) || 0
     req.permissions = permissionsFor(publicUser(user))
     next()
   } catch {

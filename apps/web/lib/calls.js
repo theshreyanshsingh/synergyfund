@@ -843,7 +843,13 @@ export function reportAudioBlocked(blocked) {
   if (state.audioBlocked !== blocked) set({ audioBlocked: blocked })
 }
 
+function stillThisCall(callId) {
+  return Boolean(state.current && state.current.callId === callId)
+}
+
 // After the connection to the server drops and comes back, rejoin the same call on the new connection.
+// One missed reply (the usual case when a phone call froze the page) tries again. The call ends when the server
+// says it is over, or when reconnecting has failed three times.
 async function rejoin() {
   const current = state.current
   if (!current || current.rejoining) return
@@ -852,22 +858,38 @@ async function rejoin() {
   setCurrent({ peers: [] })
   joining = current.callId
   early = []
-  try {
-    const reply = await requestChat("call:join", { callId: current.callId, media: current.media, audio: !current.muted, video: Boolean(cameraTrack) || Boolean(screenTrack) })
-    if (!state.current || state.current.callId !== current.callId) return
-    if (reply.error) {
-      teardown(reply.error === "That call has ended." ? "The call ended while you were reconnecting." : reply.error, "bad")
+  let reply = null
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    if (!stillThisCall(current.callId)) {
+      if (state.current?.rejoining) setCurrent({ rejoining: false })
       return
     }
-    iceServers = reply.iceServers?.length ? reply.iceServers : iceServers
-    setCurrent({ call: reply.call, peerId: reply.peerId, shareKey: reply.share || state.current.shareKey, relay: Boolean(reply.relay), rejoining: false })
-    for (const info of reply.peers) createPeer(info, true)
-    replayEarly(current.callId)
-    pushMedia()
-    refreshTone()
-  } catch {
-    teardown("The connection dropped and the call could not reconnect.", "bad")
+    try {
+      reply = await requestChat("call:join", { callId: current.callId, media: current.media, audio: !current.muted, video: Boolean(cameraTrack) || Boolean(screenTrack) })
+      break
+    } catch {
+      reply = null
+      if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 700 * (attempt + 1)))
+    }
   }
+  if (!stillThisCall(current.callId)) {
+    if (state.current?.rejoining) setCurrent({ rejoining: false })
+    return
+  }
+  if (!reply) {
+    teardown("The connection dropped and the call could not reconnect.", "bad")
+    return
+  }
+  if (reply.error) {
+    teardown(reply.error === "That call has ended." ? "The call ended while you were reconnecting." : reply.error, "bad")
+    return
+  }
+  iceServers = reply.iceServers?.length ? reply.iceServers : iceServers
+  setCurrent({ call: reply.call, peerId: reply.peerId, shareKey: reply.share || state.current.shareKey, relay: Boolean(reply.relay), rejoining: false })
+  for (const info of reply.peers) createPeer(info, true)
+  replayEarly(current.callId)
+  pushMedia()
+  refreshTone()
 }
 
 /* ---------- server events ---------- */

@@ -49,6 +49,25 @@ async function login(email, password = "right-password", address = "203.0.113.1"
 const me = (token) => fetch(`${base}/auth/me`, { headers: { Authorization: `Bearer ${token}` } }).then((response) => response.status)
 const post = (path, token, body = {}) => fetch(`${base}${path}`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify(body) })
 
+test("opening the app keeps a session that is close to ending, as the same session", async () => {
+  const ann = await User.findOne({ email: "ann@t.test" })
+  const jwt = (await import("jsonwebtoken")).default
+  const token = jwt.sign({ sub: String(ann._id), sv: Number(ann.sessionVersion) || 0, sid: "renew-me" }, process.env.JWT_SECRET, { expiresIn: "1d" })
+  const response = await fetch(`${base}/auth/me`, { headers: { Authorization: `Bearer ${token}` } })
+  assert.equal(response.status, 200)
+  const cookie = response.headers.getSetCookie().find((line) => line.startsWith("sf_session=")) || ""
+  const next = cookie.split(";")[0].slice("sf_session=".length)
+  const payload = jwt.verify(next, process.env.JWT_SECRET)
+  assert.equal(payload.sid, "renew-me")
+  assert.equal(payload.sub, String(ann._id))
+  assert.ok(payload.exp > Math.floor(Date.now() / 1000) + 5 * 24 * 60 * 60)
+  // A session with most of its week left is left as it is.
+  const fresh = jwt.sign({ sub: String(ann._id), sv: 0, sid: "still-new" }, process.env.JWT_SECRET, { expiresIn: "7d" })
+  const same = await fetch(`${base}/auth/me`, { headers: { Authorization: `Bearer ${fresh}` } })
+  assert.equal(same.status, 200)
+  assert.equal(same.headers.getSetCookie().find((line) => line.startsWith("sf_session=")), undefined)
+})
+
 test("the sign-in cookie is https-only on the live site, and not in local development", async () => {
   const local = await login("ann@t.test")
   assert.equal(local.status, 200)

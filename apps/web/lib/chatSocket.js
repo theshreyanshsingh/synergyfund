@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react"
 import { io } from "socket.io-client"
-import { api } from "./api"
+import { api, readSession } from "./api"
 
 const listeners = new Map()
 const statusListeners = new Set()
@@ -108,19 +108,39 @@ if (typeof document !== "undefined") {
   })
 }
 
+// The live connection's pass. A single "sign in" after a call is usually the cookie not being ready yet, so ask
+// once more when the session is still there. Only a session that is really over stops the retries.
+async function sessionToken() {
+  try {
+    return { data: await api("/chat/socket-token") }
+  } catch (error) {
+    if (error.status === 403) return { blocked: true }
+    if (error.status !== 401) return { retry: true }
+    const session = await readSession()
+    if (session.offline) return { retry: true }
+    if (!session.user) return { blocked: true }
+    try {
+      return { data: await api("/chat/socket-token") }
+    } catch (again) {
+      return again.status === 401 || again.status === 403 ? { blocked: true } : { retry: true }
+    }
+  }
+}
+
 async function start() {
   if (socket || starting) return starting
   starting = (async () => {
     setStatus("connecting")
-    let first
-    try {
-      first = await api("/chat/socket-token")
-    } catch (error) {
+    const firstTry = await sessionToken()
+    if (!firstTry.data) {
       setStatus("offline")
       starting = null
-      if (error.status !== 403 && error.status !== 401) retryLater(start)
+      blocked = Boolean(firstTry.blocked)
+      if (!blocked) retryLater(start)
       return
     }
+    const first = firstTry.data
+    blocked = false
     if (!users) {
       setStatus("offline")
       starting = null
@@ -140,12 +160,9 @@ async function start() {
           token = ""
           return
         }
-        api("/chat/socket-token").then((data) => {
-          blocked = false
-          done({ token: data.token })
-        }).catch((error) => {
-          blocked = error.status === 401 || error.status === 403
-          done({ token: "" })
+        sessionToken().then((next) => {
+          blocked = Boolean(next.blocked)
+          done({ token: next.data?.token || "" })
         })
       },
     })

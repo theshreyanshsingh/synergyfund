@@ -9,7 +9,7 @@ import { recordActivity } from "../services/notify.js"
 import { disconnectChat, disconnectSession } from "../services/chatHub.js"
 import { asyncHandler, sendError } from "../lib/http.js"
 import { publicUser } from "../lib/serialize.js"
-import { clearSessionCookie, endSession, requireAuth, secureCookies, setSessionCookie, signSession } from "../middleware/auth.js"
+import { clearSessionCookie, continueSession, endSession, requireAuth, secureCookies, setSessionCookie, signSession } from "../middleware/auth.js"
 import { addressKey, clientAddress, createLimiter, minutes } from "../services/rateLimit.js"
 import { mailPasswordLink, openPasswordLink, usePasswordLink } from "../services/passwordLinks.js"
 
@@ -256,10 +256,16 @@ authRouter.post(
   }),
 )
 
+// A session lasts a week from the last time the app was opened, not from the day they signed in. Checked when less
+// than six days remain, so someone who uses SynergiFund stays signed in, and a session left unused still ends.
+const RENEW_WITHIN_S = 6 * 24 * 60 * 60
+
 authRouter.get(
   "/me",
   requireAuth,
   asyncHandler(async (req, res) => {
+    const left = (req.sessionExpiresAt || 0) - Math.floor(Date.now() / 1000)
+    if (req.sessionId && left > 0 && left < RENEW_WITHIN_S) setSessionCookie(res, continueSession(req.user, req.sessionId))
     res.json({ user: publicUser(req.user) })
   }),
 )
