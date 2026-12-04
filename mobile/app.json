@@ -3,14 +3,14 @@
     "name": "SynergiFund",
     "slug": "synergifund",
     "scheme": "synergifund",
-    "version": "1.0.5",
+    "version": "1.0.6",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
     "backgroundColor": "#111111",
     "ios": {
       "bundleIdentifier": "com.synergifund.app",
-      "buildNumber": "3",
+      "buildNumber": "4",
       "appleTeamId": "8PJ65D3FXP",
       "supportsTablet": true,
       "infoPlist": {

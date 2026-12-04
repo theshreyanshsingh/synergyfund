@@ -8,7 +8,7 @@ public final class SynergiNativeModule: Module {
   public func definition() -> ModuleDefinition {
     Name("SynergiNative")
 
-    Events("onToken", "onAnswer", "onDecline", "onOpen", "onHangUp")
+    Events("onToken", "onAnswer", "onDecline", "onOpen")
 
     OnCreate {
       Bridge.shared.attach { [weak self] event, body in self?.sendEvent(event, body) }
@@ -69,10 +69,6 @@ public final class SynergiNativeModule: Module {
     Function("endCall") {
       DispatchQueue.main.async { CallManager.shared.pageInCall = false }
     }
-
-    Function("canUseFullScreen") { true }
-
-    Function("openFullScreenSettings") {}
 
     // The page heard a ring, or its end, over its open connection.
     Function("showPush") { (data: [String: String]) in

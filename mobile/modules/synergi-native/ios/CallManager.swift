@@ -5,9 +5,9 @@ import Foundation
 import UIKit
 
 // Incoming calls on the iPhone's own call screen (CallKit), over the lock screen too. CallKit only rings: the call
-// itself runs in the app's page, which cannot share the sound with CallKit, so Answer opens the app (calls are shown
-// as video calls, the only kind iOS opens the app for after Face ID) and hands the call to the page; Decline turns it
-// down without opening the app. Apple wants every call push to ring, so no push stops a ring: while one rings here
+// itself runs in the app's page. Answer hands the call to the page when the app is on screen; if iOS keeps a voice
+// call on the system screen, the user needs to open SynergiFund to join. Decline works without opening the app.
+// Every VoIP push is reported to CallKit. While a call rings here
 // the phone asks the server every 2 seconds whether it still should (answered elsewhere, the caller hung up, missed).
 // While the app is on screen its page shows the ringing card instead. Used on the main queue only.
 final class CallManager: NSObject, CXProviderDelegate {
@@ -19,6 +19,7 @@ final class CallManager: NSObject, CXProviderDelegate {
   private struct Ring {
     let callId: String
     let ringStartedAt: Int64
+    let hasVideo: Bool
     var caller: String
     var deadline: Date
     var owner: Owner
@@ -65,13 +66,14 @@ final class CallManager: NSObject, CXProviderDelegate {
     let ringStartedAt = Self.int64(payload["ringStartedAt"])
     let ringFor = Double(Self.int64(payload["ringFor"]) ?? 45000) / 1000
     let caller = Self.text(payload["caller"]) ?? "SynergiFund"
+    let hasVideo = (payload["media"] as? String) == "video"
     // How long it still rings, by the server's clock when it sent the push (the phone's clock may be off; Apple drops
     // a push that arrives after the ring's end).
     let left = Self.pushTimeLeft(ringStartedAt, Self.int64(payload["sentAt"]), ringFor)
     let existing = rings[callId].flatMap { Self.sameRing($0, ringStartedAt) ? $0 : nil }
     // Already on CallKit (the page passed it on first): reported again under the same name, as Apple asks.
     if let ring = existing, ring.owner != .page, let uuid = ring.uuid {
-      provider.reportNewIncomingCall(with: uuid, update: Self.update(caller)) { _ in DispatchQueue.main.async { completion() } }
+      provider.reportNewIncomingCall(with: uuid, update: Self.update(caller, hasVideo: ring.hasVideo)) { _ in DispatchQueue.main.async { completion() } }
       return
     }
     // In a call in the page: only while the app is on screen (a page frozen in the background may not have said its
@@ -79,10 +81,10 @@ final class CallManager: NSObject, CXProviderDelegate {
     let unwanted = callId.isEmpty || Store.deviceKey == nil || left < 2 || Store.endedHere(callId, ringStartedAt ?? 0) || (pageInCall && appActive)
     // A late push, signed out, or the page already shows it on screen: rung and ended in the same moment.
     if unwanted || (existing != nil && appActive) {
-      reportAndEnd(caller, completion)
+      reportAndEnd(caller, hasVideo: hasVideo, completion)
       return
     }
-    var ring = existing ?? Ring(callId: callId, ringStartedAt: ringStartedAt ?? 0, caller: caller, deadline: Date().addingTimeInterval(left + 2), owner: .callKit)
+    var ring = existing ?? Ring(callId: callId, ringStartedAt: ringStartedAt ?? 0, hasVideo: hasVideo, caller: caller, deadline: Date().addingTimeInterval(left + 2), owner: .callKit)
     ring.generation += existing == nil ? 0 : 1
     report(ring, completion)
   }
@@ -114,7 +116,7 @@ final class CallManager: NSObject, CXProviderDelegate {
     // How long it still rings, by this phone's own clock (the page says); else from the ring's start.
     let left = Double(data["ringLeft"] ?? "").map { $0 / 1000 } ?? Self.timeLeft(ringStartedAt, (Double(data["ringFor"] ?? "") ?? 45000) / 1000)
     if left < 2 || Store.endedHere(callId, ringStartedAt ?? 0) { return }
-    var ring = Ring(callId: callId, ringStartedAt: ringStartedAt ?? 0, caller: Self.text(data["caller"]) ?? "SynergiFund", deadline: Date().addingTimeInterval(left + 2), owner: .page)
+    var ring = Ring(callId: callId, ringStartedAt: ringStartedAt ?? 0, hasVideo: data["media"] == "video", caller: Self.text(data["caller"]) ?? "SynergiFund", deadline: Date().addingTimeInterval(left + 2), owner: .page)
     ring.pageKnows = true
     rings[callId] = ring
     if !appActive && !pageInCall { report(ring) }
@@ -231,7 +233,7 @@ final class CallManager: NSObject, CXProviderDelegate {
     ring.uuid = uuid
     ring.owner = .callKit
     rings[ring.callId] = ring
-    provider?.reportNewIncomingCall(with: uuid, update: Self.update(ring.caller)) { [weak self] error in
+    provider?.reportNewIncomingCall(with: uuid, update: Self.update(ring.caller, hasVideo: ring.hasVideo)) { [weak self] error in
       DispatchQueue.main.async {
         guard let self else { return }
         if error != nil {
@@ -250,9 +252,9 @@ final class CallManager: NSObject, CXProviderDelegate {
     if provider == nil { completion?() }
   }
 
-  private func reportAndEnd(_ caller: String, _ completion: @escaping () -> Void) {
+  private func reportAndEnd(_ caller: String, hasVideo: Bool, _ completion: @escaping () -> Void) {
     let uuid = UUID()
-    provider?.reportNewIncomingCall(with: uuid, update: Self.update(caller)) { [weak self] _ in
+    provider?.reportNewIncomingCall(with: uuid, update: Self.update(caller, hasVideo: hasVideo)) { [weak self] _ in
       DispatchQueue.main.async {
         self?.provider?.reportCall(with: uuid, endedAt: nil, reason: .remoteEnded)
         completion()
@@ -326,12 +328,11 @@ final class CallManager: NSObject, CXProviderDelegate {
     rings.values.first(where: { $0.uuid == uuid })?.callId
   }
 
-  // Every call is a video call to iOS: answering one on a locked phone opens the app after Face ID.
-  private static func update(_ caller: String) -> CXCallUpdate {
+  private static func update(_ caller: String, hasVideo: Bool) -> CXCallUpdate {
     let update = CXCallUpdate()
     update.remoteHandle = CXHandle(type: .generic, value: caller)
     update.localizedCallerName = caller
-    update.hasVideo = true
+    update.hasVideo = hasVideo
     update.supportsHolding = false
     update.supportsGrouping = false
     update.supportsUngrouping = false

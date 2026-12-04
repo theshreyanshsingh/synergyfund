@@ -1,6 +1,6 @@
 # App Review: what Apple asked, and our answers
 
-Two rejections so far:
+Review history:
 
 - **Oct 26, 2026, Guideline 2.1 (Information Needed).** This is usual for a new developer account. Apple asked for:
   - a screen recording on a real iPhone;
@@ -10,6 +10,10 @@ Two rejections so far:
   - regional differences;
   - any regulation.
 - **Nov 10, 2026, Guideline 3.2 (Business).** The app isn't for the general public. This is fixed: Unlisted App Distribution is approved.
+- **Dec 1, 2026, Guideline 5.6 (Developer Code of Conduct).** The available screenshot crops the sentence
+  describing the specific behavior. Read the full issue in App Store Connect and verify the submitted version
+  and build before responding. We removed a confirmed mismatch: iOS no longer marks voice calls as video to
+  open the app after a lock-screen answer. This change does not establish that the call behavior caused the rejection.
 
 What follows is what we send, and where it goes. The demo password stays only in App Store Connect's Sign-In fields; it is never written here.
 
@@ -29,9 +33,12 @@ HOW TO REVIEW
    outside AI model and asks you to agree; you can skip it and type the items in.
 3. Messages, or the Demo property's chat: tap a message to show its actions. Report (warning sign) opens the report
    form, which can also block the author.
-4. Agent: the first time, the same AI notice appears (Agree and continue). Then ask "What is left in the budget for
-   the demo property?"
-5. Settings › App: notifications. Support page: https://admin.synergifund.com/support
+4. Calls: another signed-in test user can place a voice or video call. The iOS call screen shows the actual type;
+   media connects inside SynergiFund. If Answer leaves you on the system call screen, unlock and open SynergiFund
+   promptly to join. Settings › App shows notification settings.
+5. Support page: https://admin.synergifund.com/support
+The supplied account is a standard contractor account limited to sample records. It does not show the staff Agent
+page, portfolio reporting or administrative screens.
 The attached screen recording was made on an iPhone, starting from launching the app.
 
 ACCOUNTS AND CONTENT
@@ -60,6 +67,17 @@ material.
 ```
 
 ## 2. Reply to App Review (App Store Connect › App Review › the message thread)
+
+For the Dec 1 message, once the corrected build is selected and verified, describe the change and ask about
+anything the full message does not identify. For example:
+
+> In build [version and build number], CallKit reports the actual media type for incoming calls. Voice calls
+> are no longer reported as video. Audio and video connect inside SynergiFund, so after a lock-screen answer,
+> the user may need to open the app to join. The review notes describe the standard role and access of the
+> provided account. If the reported behavior is different, could you share the affected device or OS, the steps
+> you took, and what you observed so we can reproduce it?
+
+Historical template for the October 2.1 request:
 
 ```
 Hello, and thank you for reviewing SynergiFund. Here is the information you asked for. The same is in App Review
@@ -132,7 +150,8 @@ Not collected:
 - **Support URL:** https://admin.synergifund.com/support. Change this once the Support page is deployed.
 - **Availability:**
   - every country except China mainland. CallKit isn't allowed there, and China now also needs security and AI filings.
-  - not on Mac or Apple Vision Pro.
+  - Verify the Mac and Apple Vision Pro availability settings in App Store Connect. This submission targets iPhone
+    and iPad; iOS-on-Mac currently does not register for native calls or notifications.
 - **Age rating:** the new question about sharing location. Site photos note where they were taken and show it only to the team's staff. That is not location sharing between users, and nothing is shown publicly.
 
 ## 5. Still to do by hand
@@ -141,7 +160,13 @@ Not collected:
 - **Fix the demo account.** Its password is weak. Give it a strong one and update the Sign-In Information.
   - It should only see the Demo property.
   - The Demo property's chat needs a few messages from someone else, so there is something to Report.
-- **Make a new screen recording on a real iPhone.** It must show the AI notice and Report/Block.
-  - Start from launching the app: sign in, Demo property, Scan receipt, chat (tap a message › Report › Also block), then Agent (Agree, ask a question).
+- **Test the submitted build with the review credentials.** From a fresh install, check sign-in on Wi‑Fi and
+  cellular, sample data access, the receipt AI notice, and reporting/blocking. With a second test user, verify
+  voice and video calls on iPhone and iPad, including lock-screen answer followed by opening the app, and decline.
+  For staff-only features, use normal roles in an isolated sample workspace; do not broaden permissions on production.
+  Verify that the exact build's backend is reachable without an office VPN or IP allowlist. If Apple reports a
+  different result, check the edge and API logs for the timestamp and affected route before changing the app.
+- **Make a new screen recording on a real iPhone.** Start by launching the exact build, sign in with the review
+  role, then show the demo property, Scan receipt with the AI notice, and chat Report/Block.
   - Replace the attachment in App Review Information.
-- **Submit 1.0.5 when 1.0.3 is approved.** 1.0.5 (build 3) is on TestFlight and asks for location for site photos.
+- **Submit 1.0.6 (build 4) with the fix.** Previously uploaded builds do not contain the native CallKit change.

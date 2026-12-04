@@ -76,7 +76,8 @@ TestFlight and can be picked for review. Run it with `EXPO_PUBLIC_APP_URL` unset
 ## App Review information
 
 - **Sign-in required**: a reviewer account that cannot see real business data: a Contractor assigned only to a demo
-  property with sample data. Admin, finance and member accounts see the whole real portfolio.
+  property with sample data. Do not provide elevated access to the live portfolio to demonstrate staff features.
+  Verify the submitted build with the exact account listed in App Store Connect and describe any role limits.
 - **First review (October 2026)**: Apple asked for more information (Guideline 2.1, usual for a new developer
   account): a screen recording on a real iPhone starting from launching the app, the app's purpose and audience,
   review instructions with the demo login, the outside services it uses, regional differences and any regulation.
@@ -103,9 +104,9 @@ only (the full list is in [APP_REVIEW.md](APP_REVIEW.md)):
 ## Calls and notifications on iPhone
 
 - **Calls** ring on the iPhone's own call screen (CallKit), also over the lock screen and with the app closed, through
-  Apple's call push (PushKit). Every call is shown as a video call: Apple only opens the app after a lock-screen
-  answer for video calls. Answer opens SynergiFund (after Face ID) straight into the call, and the person's other
-  devices stop ringing at once; Decline turns it down without opening the app. While it rings the phone asks the
+  Apple's call push (PushKit). The system sees the actual call type: voice or video. Media connects inside
+  SynergiFund. If Answer leaves you on the system call screen, unlock the phone and open SynergiFund promptly to
+  join the pending call. Decline works without opening the app. While it rings the phone asks the
   server every 2 seconds whether it still should, and rings as long as the server says (not by its own clock).
 - **Answering a call while on another one** (on any device: the call screen, a notification, the ringing card) ends
   the call the person was in; that device says so.
