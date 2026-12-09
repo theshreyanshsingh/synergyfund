@@ -168,7 +168,8 @@ export async function notifyPropertyAccess({ actor, person, properties }) {
 
 // Important changes that every admin hears about, in Notifications and as a push on their phone or computer (no email).
 // Keyed by the activity title, with the part of the app the alert opens. Whoever made the change is not told about
-// it. Alerts that already have their own notice (Expense submitted, Expense rejected, Draw pulled) are not listed here.
+// it. Alerts that already have their own notice (Expense submitted, Expense rejected, Draw pulled) are not listed here,
+// and neither is Photos added: a site visit's uploads are gathered into one alert by services/photoAlerts.js.
 const ADMIN_ALERTS = new Map([
   ["Draw recorded", { event: "draw.created", area: "draws" }],
   ["Draw updated", { event: "draw.updated", area: "draws" }],
@@ -188,7 +189,6 @@ const ADMIN_ALERTS = new Map([
   ["Property deleted", { event: "property.deleted", area: "properties" }],
   ["Property workbook uploaded", { event: "property.workbook_uploaded", area: "properties" }],
   ["Workbook imported", { event: "property.workbook_imported", area: "properties" }],
-  ["Photos added", { event: "property.photos", area: "property" }],
   ["File removed from the library", { event: "document.removed", area: "documents" }],
   ["Company added", { event: "company.created", area: "companies" }],
   ["Company updated", { event: "company.updated", area: "companies" }],
