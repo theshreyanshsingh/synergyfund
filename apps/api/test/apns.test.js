@@ -147,3 +147,21 @@ test("without a key nothing is sent", async () => {
   }
   assert.equal(apns.apnsConfigured(), true)
 })
+
+test("Apple's word for each refused push is collected for the call check; no answer from Apple says so", async () => {
+  const reasons = []
+  const errors = console.error
+  console.error = () => {}
+  try {
+    answer = () => ({ status: 400, reason: "DeviceTokenNotForTopic" })
+    await apns.sendApns([phone({ token: TOKEN })], { push: "voip", payload: {}, reasons })
+    answer = () => ({ status: 410, reason: "Unregistered" })
+    await apns.sendApns([phone({ token: TOKEN })], { push: "voip", payload: {}, reasons })
+    apns.setApnsTransport(() => ({ status: 0, reason: "connect ETIMEDOUT" }))
+    await apns.sendApns([phone({ token: TOKEN })], { push: "voip", payload: {}, reasons })
+  } finally {
+    apns.setApnsTransport(null)
+    console.error = errors
+  }
+  assert.deepEqual(reasons, ["DeviceTokenNotForTopic", "Unregistered", "NoAnswer"])
+})

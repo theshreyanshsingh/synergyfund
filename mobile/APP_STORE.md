@@ -120,5 +120,9 @@ only (the full list is in [APP_REVIEW.md](APP_REVIEW.md)):
     pushes use their own topic) on the server as `APNS_KEY_FILE` (or `APNS_KEY`) and `APNS_KEY_ID`;
   - Push Notifications turned on for the App ID `com.synergifund.app`;
   - `ios.entitlements` and `UIBackgroundModes: voip` are in `app.json`.
+- **If a locked iPhone doesn't ring**: open Settings › App › Call connection (on a computer, signed in as that person).
+  1. "Apple push key" must say set; missing or unreadable means the server's `APNS_KEY_ID` / `APNS_KEY_FILE` (Setup above).
+  2. "This account's iPhone" must say registered; if not, open the iPhone app while signed in, then check again.
+  3. Lock the iPhone and tap Test call notification: if it doesn't ring, the line under it says what Apple answered.
 - **App Store Connect**: China mainland is left out of availability (Apple does not allow CallKit apps there).
 - **Check after export**: `codesign -d --entitlements :- Payload/SynergiFund.app` must show `aps-environment`.

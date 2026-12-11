@@ -542,6 +542,7 @@ async function mayJoin(user, state, key = "") {
 }
 
 export async function declineCallFor(user, callId, endpoint = "") {
+  if (isTestCallId(callId)) return stopTestCall(user._id, "declined", callId)
   const me = String(user._id)
   const state = live.get(cleanId(callId))
   if (!state || !state.invitedIds.includes(me) || inCall(state, me)) return false
@@ -926,6 +927,7 @@ function ringingFor(userId) {
 // What a ringing iPhone should do now: keep ringing, or stop because the call was answered (on another device),
 // declined, missed or ended.
 export function ringState(userId, callId) {
+  if (isTestCallId(callId)) return testRingState(userId, callId)
   const state = live.get(cleanId(callId))
   const me = String(userId)
   if (!state) return { state: "ended" }
@@ -941,6 +943,10 @@ export function ringState(userId, callId) {
 // a little longer instead of being missed meanwhile, and their other devices stop ringing at once (as when answering
 // anywhere else), not once the app has opened.
 export function holdRing(userId, callId) {
+  if (isTestCallId(callId)) {
+    stopTestCall(userId, "answered", callId)
+    return false
+  }
   const state = live.get(cleanId(callId))
   const me = String(userId)
   if (!state || !state.ringing.has(me) || state.held.has(me) || inCall(state, me)) return false
@@ -952,6 +958,41 @@ export function holdRing(userId, callId) {
   emitToUsers([me], "call:ring-stop", { callId: state.id })
   if (state.pushed.has(me)) pushRingStopped(state, me, "answered", "").catch((error) => console.error("Call push failed", error))
   return true
+}
+
+// The test call from Settings, on an iPhone: it has no call behind it, so the server remembers each person's latest
+// test here. The phone asks about it like any call (ringState), so it rings for the test's length and then stops, and
+// Answer, Decline or a new test stops it at once. Its id is "test-" and when it started.
+const testCalls = new Map()
+
+export function isTestCallId(callId) {
+  return typeof callId === "string" && /^test-\d{1,16}$/.test(callId)
+}
+
+export function startTestCall(userId, callId, startedAt, ringFor) {
+  testCalls.set(String(userId), { callId, startedAt, endsAt: startedAt + ringFor, stopped: "" })
+}
+
+// reason: "declined", "answered" or "ended". With callId, only that test stops (not a newer one).
+export function stopTestCall(userId, reason = "ended", callId = "") {
+  const test = testCalls.get(String(userId))
+  if (!test || (callId && test.callId !== callId)) return false
+  if (!test.stopped) test.stopped = reason
+  return true
+}
+
+// Still ringing: not stopped, and not past its length.
+export function testCallRinging(userId) {
+  const test = testCalls.get(String(userId))
+  return Boolean(test && !test.stopped && Date.now() < test.endsAt)
+}
+
+function testRingState(userId, callId) {
+  const test = testCalls.get(String(userId))
+  if (!test || test.callId !== callId || test.stopped === "ended") return { state: "ended" }
+  if (test.stopped) return { state: test.stopped }
+  const left = test.endsAt - Date.now()
+  return left > 0 ? { state: "ringing", ringStartedAt: test.startedAt, ringLeft: left } : { state: "missed" }
 }
 
 export function liveCall(callId) {

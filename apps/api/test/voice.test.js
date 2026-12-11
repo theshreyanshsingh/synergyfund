@@ -313,10 +313,26 @@ async function until(check, ms = 3000) {
 const named = (id) => until(async () => (await AgentThread.findById(id))?.title === "Counting the houses")
 const writerAsked = () => model.written().filter((body) => instructionsOf(body).startsWith("You write what the SynergiFund Agent says aloud"))
 
-async function takeTurn(thread = newChat(), { signal } = {}) {
-  const out = listener()
+async function takeTurn(thread = newChat(), { signal, out = listener() } = {}) {
   await voice.voiceTurn({ user: sam, permissions: permissionsFor(sam), thread, wav: TURN, out, signal, temporaryFor: 60000 })
   return { out, thread: await AgentThread.findById(thread._id) }
+}
+
+// The page takes the turn back the moment `check` comes true rather than after a fixed time, so a slower machine
+// still crosses at the same step of the turn.
+async function takeTurnBackWhen(check, thread = newChat()) {
+  const out = listener()
+  const gone = new AbortController()
+  const timer = setInterval(() => {
+    if (!check(out)) return
+    clearInterval(timer)
+    gone.abort()
+  }, 2)
+  try {
+    return await takeTurn(thread, { signal: gone.signal, out })
+  } finally {
+    clearInterval(timer)
+  }
 }
 
 /* ---------- the turn's audio ---------- */
@@ -953,9 +969,8 @@ test("an answer that fails after its opening was said is said to have failed too
 
 test("a person who leaves while the Agent works still gets the answer in the chat, unspoken", async () => {
   Object.assign(model.state, { verdict: "ASK\nHow many houses do we have?", planAfter: 200 })
-  const gone = new AbortController()
-  setTimeout(() => gone.abort(), 80)
-  const { out, thread } = await takeTurn(newChat(), { signal: gone.signal })
+  // Gone once the Agent is at work on the answer.
+  const { out, thread } = await takeTurnBackWhen(() => model.written().some((body) => instructionsOf(body).startsWith("You are the SynergiFund agent")))
   assert.equal(thread.messages[1].content, WRITTEN)
   assert.equal(thread.messages[1].spoken, undefined)
   assert.doesNotMatch(out.said(), /three houses/)
@@ -983,9 +998,7 @@ test("a turn taken back just as the Agent starts on it is not kept or looked up"
   // The page's word that the person went on talking crossed with the hand-over to the records Agent.
   PATIENCE.takeBack = 150
   Object.assign(model.state, { verdict: "ASK\nHow many houses do we have?" })
-  const gone = new AbortController()
-  setTimeout(() => gone.abort(), 60)
-  const { out, thread } = await takeTurn(newChat(), { signal: gone.signal })
+  const { out, thread } = await takeTurnBackWhen((events) => events.of("route").length > 0)
   assert.deepEqual(out.of("route"), [{ t: "route", ask: true, question: "How many houses do we have?" }])
   assert.equal(thread, null)
   assert.deepEqual(out.of("thread"), [])
@@ -1003,9 +1016,8 @@ test("a turn the Agent answers by itself, taken back just as it starts, is not k
   for (const [verdict, said] of [["ABOUT", ABOUT_LINE], ["NO", "Hello! What can I do for you?"]]) {
     PATIENCE.takeBack = 150
     Object.assign(model.state, { verdict, heard: "what can you" })
-    const gone = new AbortController()
-    setTimeout(() => gone.abort(), 70)
-    const { out, thread } = await takeTurn(newChat(), { signal: gone.signal })
+    // Gone once the answer has started to arrive.
+    const { out, thread } = await takeTurnBackWhen((events) => events.of("route").length > 0 && events.of("say").length > 0)
     assert.deepEqual(out.of("route"), [{ t: "route", ask: false }])
     assert.equal(out.said(), said)
     assert.equal(thread, null)

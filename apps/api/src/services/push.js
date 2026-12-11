@@ -105,6 +105,7 @@ async function toIphones(devices, message, options, skipPhones) {
       payload: { type: "call", callId: message.callId, ringStartedAt: started, ringFor, sentAt: Date.now(), caller: message.caller || "", title: message.title, body: message.body || "", media: message.media || "audio" },
       expiresAt: started + ringFor,
       priority: 10,
+      reasons: options.appleReasons,
     })
   }
   if (message.kind === "call-over" && message.quiet) return NONE
@@ -121,11 +122,12 @@ async function toIphones(devices, message, options, skipPhones) {
     expiresAt: Date.now() + (Number(options.TTL) || 3600) * 1000,
     collapseId: tag,
     priority: options.urgency === "high" || ["message", "call-over"].includes(message.kind) ? 10 : 5,
+    reasons: options.appleReasons,
   })
 }
 
 // Phones running the app: Android gets data messages (it decides what to show, and skips what the open app already
-// shows), iPhones get Apple pushes.
+// shows), iPhones get Apple pushes. options.appleReasons: a list that collects what Apple said to each push it refused.
 export async function pushToDevices(devices, message, options = {}, skipPhones = null) {
   const android = devices.filter((device) => device.platform !== "ios")
   const iphones = devices.filter((device) => device.platform === "ios")

@@ -1,11 +1,12 @@
 import { Router } from "express"
 import mongoose from "mongoose"
 import multer from "multer"
-import { Call, CallNote, ChatChannel, ChatMessage, PushSubscription } from "../models/index.js"
+import { Call, CallNote, ChatChannel, ChatMessage, NativeDevice, PushSubscription } from "../models/index.js"
 import { asyncHandler, sendError } from "../lib/http.js"
-import { configurePush, isApplePush, sendPush } from "../services/push.js"
+import { configurePush, isApplePush, pushToDevices, sendPush } from "../services/push.js"
+import { apnsConfigured, appleKeyState, bundleId } from "../services/apns.js"
 import { audience, presentChannel, presentMessage, propertyFor, usesChat, visibleChannels } from "../services/chat.js"
-import { AI_NOTES_CONSENT, declineCallFor, liveCall, liveCallsFor, network, relayProvider, silenceCallFor } from "../services/calls.js"
+import { AI_NOTES_CONSENT, declineCallFor, liveCall, liveCallsFor, network, relayProvider, silenceCallFor, startTestCall, stopTestCall, testCallRinging } from "../services/calls.js"
 import { emitToUsers } from "../services/chatHub.js"
 import { recordActivity } from "../services/notify.js"
 import { MAX_PIECE_BYTES, acceptPiece, presentNote, retryNotes } from "../services/callNotes.js"
@@ -210,26 +211,59 @@ callsRouter.get(
   }),
 )
 
+// Used by the call check in Settings: whether iPhones can ring for calls (the server's Apple key) and which phones are
+// registered for this person. Never their push addresses or the key itself.
+callsRouter.get(
+  "/phone-status",
+  asyncHandler(async (req, res) => {
+    const devices = await NativeDevice.find({ userId: req.user._id }).sort({ lastSeenAt: -1 })
+    res.json({
+      appleKey: appleKeyState(),
+      bundleId: bundleId(),
+      phones: devices.map((device) => ({
+        platform: device.platform || "android",
+        appVersion: device.appVersion || "",
+        lastSeenAt: device.lastSeenAt || null,
+        sandbox: Boolean(device.sandbox),
+        hasCallAddress: Boolean(device.token),
+        hasNotificationAddress: Boolean(device.alertToken),
+      })),
+    })
+  }),
+)
+
 // Test rings in progress, per person, so Answer, Decline or a new test stops the old one.
 const testRings = new Map()
 const TEST_RING_MS = 15000
+const NONE = { sent: 0, failed: 0 }
 
 function stopTestRing(userId) {
   for (const timer of testRings.get(userId) || []) clearTimeout(timer)
   testRings.delete(userId)
+  stopTestCall(userId)
 }
 
-// Settings › App: rings your own devices like a real call for about 15 seconds
-// and reports what each push service said to the first notification.
+// Settings › App: rings your own devices like a real call for about 15 seconds and reports what each push service
+// said to the first notification. Browsers get web push; iPhones with the app get the same call push a real call
+// sends (so a locked iPhone rings on its call screen), and Apple's reason when it refuses one. Either is enough.
 callsRouter.post(
   "/test-notification",
   asyncHandler(async (req, res) => {
-    if (!configurePush()) return sendError(res, 503, "Push notifications are not set up on the server (VAPID keys are missing).")
-    const subscriptions = await PushSubscription.find({ userId: req.user._id })
-    if (!subscriptions.length) return sendError(res, 400, "No device has notifications turned on for your account. Turn them on above, then try again.")
+    const webReady = configurePush()
+    const subscriptions = webReady ? await PushSubscription.find({ userId: req.user._id }) : []
+    const iphones = await NativeDevice.find({ userId: req.user._id, platform: "ios" })
+    const appleReady = apnsConfigured()
+    if (!subscriptions.length && !(iphones.length && appleReady)) {
+      if (iphones.length) return sendError(res, 503, "Your iPhone is registered, but Apple push is not set up on the server (APNS_KEY_ID and APNS_KEY_FILE), so it can't ring.")
+      if (!webReady) return sendError(res, 503, "Push notifications are not set up on the server (VAPID keys are missing), and no iPhone is registered for your account.")
+      return sendError(res, 400, "No device has notifications turned on for your account, and no iPhone is registered for it. Turn notifications on above, or open the iPhone app while signed in, then try again.")
+    }
     const me = String(req.user._id)
     stopTestRing(me)
     const startedAt = Date.now()
+    // The iPhone asks the server about the call it rings for, so its test call has an id the server knows.
+    const phoneCallId = `test-${startedAt}`
+    startTestCall(me, phoneCallId, startedAt, TEST_RING_MS)
     const message = {
       kind: "call",
       test: true,
@@ -241,7 +275,16 @@ callsRouter.post(
       href: "/settings",
       ringStartedAt: startedAt,
     }
-    const result = await sendPush(subscriptions, { ...message, repeat: 0, sentAt: startedAt, ringFor: TEST_RING_MS }, { TTL: 60, urgency: "high" })
+    const appleReasons = []
+    const [web, iphone] = await Promise.all([
+      subscriptions.length ? sendPush(subscriptions, { ...message, repeat: 0, sentAt: startedAt, ringFor: TEST_RING_MS }, { TTL: 60, urgency: "high" }) : { ...NONE, errors: [] },
+      iphones.length && appleReady
+        ? pushToDevices(iphones, { ...message, callId: phoneCallId, caller: "SynergiFund test call", ringFor: TEST_RING_MS }, { TTL: 60, urgency: "high", appleReasons }).catch((error) => {
+          console.error("Test call push to iPhone failed", error)
+          return { sent: 0, failed: iphones.length }
+        })
+        : NONE,
+    ])
     // Ring again on the same schedule as a real call: every 3 seconds, every 5 on Apple devices.
     const timers = []
     for (const [apple, every] of [[false, 3000], [true, 5000]]) {
@@ -249,7 +292,7 @@ callsRouter.post(
       if (!group.length) continue
       for (let at = every; at < TEST_RING_MS; at += every) {
         timers.push(setTimeout(async () => {
-          if (!testRings.has(me)) return
+          if (!testRings.has(me) || !testCallRinging(me)) return
           const fresh = await PushSubscription.find({ _id: { $in: group.map((subscription) => subscription._id) } }).catch(() => [])
           await sendPush(fresh, { ...message, repeat: Math.round(at / every), sentAt: Date.now(), ringFor: TEST_RING_MS - at }, { TTL: Math.ceil((every * 2) / 1000), urgency: "high" }).catch(() => {})
         }, at))
@@ -257,7 +300,15 @@ callsRouter.post(
     }
     timers.push(setTimeout(() => testRings.delete(me), TEST_RING_MS))
     testRings.set(me, timers)
-    res.json({ devices: subscriptions.length, sent: result.sent, failed: result.failed, errors: result.errors, ringsFor: TEST_RING_MS / 1000 })
+    res.json({
+      devices: subscriptions.length + iphones.length,
+      sent: web.sent + iphone.sent,
+      failed: web.failed + iphone.failed,
+      errors: web.errors || [],
+      ringsFor: TEST_RING_MS / 1000,
+      web: { devices: subscriptions.length, sent: web.sent, failed: web.failed },
+      iphone: { devices: iphones.length, sent: iphone.sent, failed: iphone.failed, appleReasons: [...new Set(appleReasons)] },
+    })
   }),
 )
 

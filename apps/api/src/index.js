@@ -39,6 +39,7 @@ import { moveLoanInsurance } from "./services/insuranceMove.js"
 import { moveTaxYears } from "./services/taxMove.js"
 import { checkEncryptionKeys } from "./services/encryptData.js"
 import { currentKeyId, encryptionOn } from "./lib/crypto.js"
+import { warnIfApnsOff } from "./services/apns.js"
 
 const repoRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), "../../..")
 dotenv.config({ path: path.join(repoRoot, ".env"), quiet: true })
@@ -113,6 +114,8 @@ await mongoose.connect(process.env.MONGODB_URI)
 await checkEncryptionKeys()
 if (encryptionOn()) console.log(`Encryption at rest is on (key ${currentKeyId()}).`)
 else console.warn("FIELD_ENCRYPTION_KEYS is not set: new files and bank details are saved unencrypted.")
+// Without an Apple key, calls never ring a locked iPhone and nothing else in the logs says so.
+warnIfApnsOff()
 await seedIfEmpty()
 await closeStaleCalls()
 await moveLoanInsurance().catch((error) => console.error("Moving loan insurance to Property Info failed", error))
