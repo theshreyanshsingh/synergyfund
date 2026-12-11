@@ -600,6 +600,8 @@ propertiesRouter.post(
         fileIds: photos.map((file) => file._id),
         uploadedBy: req.user._id,
         note: "Added with the property",
+        // The "Property added" alert below already tells the admins; no separate photo alert (services/photoAlerts.js).
+        alertedAt: new Date(),
       })
     }
     await fillPlace(property)

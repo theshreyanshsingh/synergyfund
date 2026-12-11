@@ -28,6 +28,7 @@ import { startDocumentReader } from "./services/agent/documents.js"
 import { startRepeats } from "./services/agent/repeats.js"
 import { startSummaryWriter } from "./services/agent/summaries.js"
 import { startReminders } from "./services/reminders.js"
+import { startPhotoAlerts } from "./services/photoAlerts.js"
 import { rememberAppOrigin } from "./services/appUrl.js"
 import { recoverNotes } from "./services/callNotes.js"
 import { startTeammate } from "./services/siteAgent.js"
@@ -131,6 +132,8 @@ startRepeats()
 startSummaryWriter()
 // Each morning, everyone with something due today gets one reminder (services/reminders.js).
 startReminders()
+// A contractor's photo uploads during one visit reach the admins as one alert (services/photoAlerts.js).
+startPhotoAlerts()
 const server = http.createServer(app)
 attachChatSockets(server)
 server.listen(port, () => {

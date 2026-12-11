@@ -44,8 +44,6 @@ before(async () => {
 })
 
 after(async () => {
-  // (The admins' "Photos added" alert is gathered for 1.5 seconds, then sent; let it finish first.)
-  await new Promise((resolve) => setTimeout(resolve, 1800))
   server.close()
   await mongoose.disconnect()
   await mongo.stop()

@@ -640,9 +640,14 @@ export const PhotoSet = register(
       fileIds: [{ type: Schema.Types.ObjectId, ref: "Document" }],
       uploadedBy: { type: Schema.Types.ObjectId, ref: "User" },
       note: String,
+      // When the admins were told about this set (services/photoAlerts.js gathers a visit's sets into one alert). Set
+      // at once for photos added with a new property: the "Property added" alert already covers those.
+      alertedAt: Date,
+      // Which alert run took the set, so two runs at once never report it twice.
+      alertClaim: String,
     },
     { timestamps: true },
-  ),
+  ).index({ alertedAt: 1, createdAt: 1 }),
 )
 
 // Something on the team calendar: a meeting, a site visit, a closing. Times are the team's local clock (HH:MM).
