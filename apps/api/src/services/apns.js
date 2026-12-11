@@ -12,6 +12,9 @@ const TOKEN_MS = 45 * 60 * 1000
 
 let transport = null
 let signer = null
+// What credentials() found: "set", "missing" (no key or key id) or "unreadable" (the file or text could not be used).
+let keyState = ""
+let warned = false
 let issued = { value: "", at: 0 }
 const sessions = new Map()
 
@@ -28,15 +31,30 @@ function credentials() {
     const text = readKey()
     const keyId = String(process.env.APNS_KEY_ID || "").trim()
     signer = text && keyId ? { key: createPrivateKey(text), keyId, teamId: String(process.env.APNS_TEAM_ID || "8PJ65D3FXP").trim() } : false
+    keyState = signer ? "set" : "missing"
   } catch (error) {
     console.error(`Apple push is not set up: ${error.message}`)
     signer = false
+    keyState = "unreadable"
   }
   return signer
 }
 
 export function apnsConfigured() {
   return Boolean(transport || credentials())
+}
+
+// For the call check in Settings: "set", "missing" or "unreadable" (a wrong file path or a damaged key). Never the key.
+export function appleKeyState() {
+  credentials()
+  return transport ? "set" : keyState
+}
+
+// Said once when the API starts: without a key a locked iPhone never rings for a call, and nothing else says so.
+export function warnIfApnsOff() {
+  if (warned || apnsConfigured()) return
+  warned = true
+  console.warn("Apple push is not set up: iPhones will not ring for calls (set APNS_KEY_ID and APNS_KEY_FILE)")
 }
 
 export function bundleId() {
@@ -51,6 +69,7 @@ export function setApnsTransport(fn) {
 // Settings changed (tests): read the key again.
 export function resetApns() {
   signer = null
+  keyState = ""
   issued = { value: "", at: 0 }
   for (const session of sessions.values()) session.close()
   sessions.clear()
@@ -140,8 +159,9 @@ async function deliver(device, push, token, headers, payload) {
 }
 
 // push: "voip" rings the phone (CallKit), "alert" shows a notification. A token Apple no longer knows is forgotten:
-// the phone's row for a call token, only its notification address for an alert token.
-export async function sendApns(devices, { push, payload, expiresAt = 0, collapseId = "", priority = 10 }) {
+// the phone's row for a call token, only its notification address for an alert token. reasons: a list that collects
+// Apple's word for each push it refused ("NoAnswer" when Apple could not be reached), for the call check in Settings.
+export async function sendApns(devices, { push, payload, expiresAt = 0, collapseId = "", priority = 10, reasons = null }) {
   let sent = 0
   let failed = 0
   if (!devices.length || !apnsConfigured()) return { sent, failed }
@@ -167,6 +187,7 @@ export async function sendApns(devices, { push, payload, expiresAt = 0, collapse
       continue
     }
     failed += 1
+    reasons?.push(result.status ? result.reason || String(result.status) : "NoAnswer")
     if (result.status === 410 || (result.status === 400 && result.reason === "BadDeviceToken")) {
       if (voip) device.deleteOne?.().catch(() => {})
       else device.updateOne?.({ $unset: { alertToken: 1 } }).catch(() => {})
